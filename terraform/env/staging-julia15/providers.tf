@@ -19,7 +19,6 @@ variable "kubeconfig_path" {
 variable "workload_node_selector" {
   type        = map(string)
   description = "Node selector for staging worker nodes."
-  default     = { "tin-machine.io/k3s-workload" = "true" }
 }
 
 provider "kubernetes" {

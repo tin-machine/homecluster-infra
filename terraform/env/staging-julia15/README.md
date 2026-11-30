@@ -9,7 +9,8 @@ Pod downloads the pinned Python wheel and model revision. The model files and
 Python dependencies survive container restarts in that Pod. A new Pod downloads
 them again. The container requires no GPU and runs without a service account token.
 
-Run plans with `kubeconfig_path` set to the staging kubeconfig. Review the plan
+Set `kubeconfig_path` to the staging kubeconfig and pass the staging worker
+labels in `workload_node_selector`. Review the plan
 for the namespace, ConfigMap, Deployment and ClusterIP Service before applying.
 Use `julia15_enabled=false` to plan removal of this workload, including its namespace.
 
