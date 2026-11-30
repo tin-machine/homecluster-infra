@@ -102,6 +102,12 @@ variable "cli_workspace_nas_home_subpath" {
   default     = ""
 }
 
+variable "cli_workspace_home_mount_path" {
+  type        = string
+  description = "Container home path; match existing NAS dotfile symlinks if they use absolute paths."
+  default     = "/work-home"
+}
+
 variable "cli_workspace_user_name" {
   type        = string
   description = "Unix account name mapped to the existing NAS home."
@@ -118,6 +124,66 @@ variable "cli_workspace_group_id" {
   type        = number
   description = "Existing NAS home owner GID."
   default     = 0
+}
+
+variable "cli_workspace_ssh_enabled" {
+  type        = bool
+  description = "Enable the CLI Pod SSH endpoint after the public-key Secret and Tailscale operator are ready."
+  default     = false
+}
+
+variable "cli_workspace_ssh_image" {
+  type        = string
+  description = "Validated ARM64 SSH sidecar image pinned by sha256 digest."
+  default     = ""
+}
+
+variable "cli_workspace_ssh_authorized_keys_secret_name" {
+  type        = string
+  description = "Name of the precreated cli-tools Secret containing authorized_keys; no key material enters Terraform state."
+  default     = "cli-workspace-ssh"
+}
+
+variable "cli_workspace_ssh_tailnet_hostname" {
+  type        = string
+  description = "Dedicated MagicDNS hostname for the workspace SSH Service."
+  default     = "workspace"
+}
+
+variable "tailscale_operator_enabled" {
+  type        = bool
+  description = "Install the pinned Tailscale operator only after tailscale/operator-oauth exists."
+  default     = false
+}
+
+variable "grafana_tailnet_hostname" {
+  type        = string
+  description = "Optional MagicDNS hostname label for the staging Grafana HTTPS Ingress. Requires the existing Tailscale Operator."
+  default     = null
+  nullable    = true
+
+  validation {
+    condition = var.grafana_tailnet_hostname == null ? true : (
+      length(var.grafana_tailnet_hostname) <= 63 &&
+      can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", var.grafana_tailnet_hostname))
+    )
+    error_message = "grafana_tailnet_hostname must be a single lowercase DNS label of at most 63 characters."
+  }
+}
+
+variable "typevt_tailnet_fqdn" {
+  type        = string
+  description = "Optional full MagicDNS name of TypeVT for a staging-only node exporter egress proxy."
+  default     = null
+  nullable    = true
+
+  validation {
+    condition = var.typevt_tailnet_fqdn == null ? true : can(regex(
+      "^[a-z0-9-]+(\\.[a-z0-9-]+)+\\.ts\\.net$",
+      var.typevt_tailnet_fqdn
+    ))
+    error_message = "typevt_tailnet_fqdn must be a full lowercase .ts.net MagicDNS name."
+  }
 }
 
 variable "registry_namespace" {
@@ -235,4 +301,64 @@ variable "github_actions_runner_secret_name" {
   sensitive   = true
   description = "Name of an existing Kubernetes Secret in the runner namespace containing ARC GitHub authentication"
   default     = ""
+}
+
+variable "security_lab_offline_enabled" {
+  type        = bool
+  description = "Opt in to restricted offline security analysis, its dedicated worker label and least-privilege launcher"
+  default     = false
+}
+
+variable "security_lab_worker_node" {
+  type        = string
+  description = "Existing staging ARM64 worker selected for security analysis; never a control-plane node"
+  default     = ""
+}
+
+variable "security_lab_pipeline_enabled" {
+  type        = bool
+  description = "Enable the single persistent offline-analysis coordinator after boundary and NAS acceptance"
+  default     = false
+}
+
+variable "security_lab_pipeline_uid" {
+  type        = number
+  description = "Validated non-root numeric UID/GID used consistently for private NFS artifacts"
+  default     = 10001
+  validation {
+    condition     = var.security_lab_pipeline_uid >= 1000 && var.security_lab_pipeline_uid <= 65534 && floor(var.security_lab_pipeline_uid) == var.security_lab_pipeline_uid
+    error_message = "Use an integer non-root UID/GID between 1000 and 65534."
+  }
+}
+
+variable "security_lab_home_nets" {
+  type        = list(string)
+  description = "Explicit site HOME_NET CIDRs for offline analysis; no site subnet default"
+  default     = []
+}
+
+variable "security_lab_logs_enabled" {
+  type        = bool
+  description = "Opt in to security-lab-only persistent file offsets, queue and native OTLP metadata"
+  default     = false
+}
+
+variable "security_lab_nfs_version" {
+  type        = number
+  default     = 3
+  description = "Required actual NFS major version for all offline analysis volumes"
+  validation {
+    condition     = contains([3, 4], var.security_lab_nfs_version)
+    error_message = "Choose an explicit NFS major version 3 or 4."
+  }
+}
+
+variable "security_lab_retention_enabled" {
+  type        = bool
+  description = "Retire delivered, source-confirmed payloads after 72h while retaining identity tombstones; explicit holds always win"
+  default     = false
+  validation {
+    condition     = !var.security_lab_retention_enabled || var.security_lab_pipeline_enabled
+    error_message = "Retention requires the identity-bound analysis coordinator."
+  }
 }

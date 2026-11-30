@@ -373,8 +373,10 @@ if command -v python3 >/dev/null 2>&1; then
   python3 scripts/ci/check-rpi5-common-kernel-identity-status.py
   python3 -B scripts/ci/test_host_dtb_patch.py
   if python3 -c 'import ansible.template' >/dev/null 2>&1; then
+    python3 -B scripts/ansible/test_builder_capacity_preflight.py
     python3 -B scripts/ci/test_pxe_host_dtb_contract.py
     python3 -B scripts/ci/test_host_tailscale_client_vars_contract.py
+    python3 -B scripts/ci/test_nfs_v3_policy.py
     python3 -B scripts/ci/test_kernel_distcc_contract.py
     python3 -B scripts/ci/test_pxe_full_fleet_contract.py
   else
@@ -382,6 +384,11 @@ if command -v python3 >/dev/null 2>&1; then
   fi
   python3 -B scripts/ci/test_rpi5_kernel_build_cleanup.py
   python3 scripts/ci/check-openwrt-srv-ext4-preflight.py
+  python3 -B terraform/env/staging/security_lab/test_runtime.py
+  python3 -B terraform/env/staging/security_lab/test_retention.py
+  python3 -B scripts/ci/test_security_lab_transfer.py
+  python3 -B scripts/ci/test_security_capture_trigger.py
+  python3 -B ansible/openwrt/roles/openwrt_security_capture/tests/test_trigger.py
   python3 scripts/github-actions-runner-acceptance.py --self-test
   python3 scripts/ci/check-github-actions-arc-observability.py
   python3 scripts/ansible/convert_openwrt_package_task.py --self-test
