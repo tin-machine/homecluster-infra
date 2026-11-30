@@ -168,7 +168,10 @@ def _kernel_build_dashboard() -> dict:
                        for n, (title, query, unit, legend) in enumerate(rows)]}
 
 
-def build_manifest(*, include_kernel_build: bool = False) -> dict:
+def build_manifest(*, include_rag: bool = False, folder_uid: str = "",
+                   include_kernel_build: bool = False,
+                   include_host_monitoring: bool = False,
+                   include_attention: bool = False) -> dict:
     datasource = {
         "apiVersion": 1,
         "datasources": [
@@ -194,6 +197,28 @@ def build_manifest(*, include_kernel_build: bool = False) -> dict:
             "options": {"path": "/etc/grafana/dashboards"},
         }],
     }
+    if folder_uid:
+        provider["providers"][0]["folderUid"] = folder_uid
+    if include_rag:
+        provider["providers"].append({
+            "name": "shared-rag", "orgId": 1, "type": "file", "folder": "RAG",
+            "folderUid": "shared-rag", "disableDeletion": True, "allowUiUpdates": False,
+            "updateIntervalSeconds": 30, "options": {"path": "/etc/grafana/rag-dashboards"},
+        })
+    if include_host_monitoring:
+        provider["providers"].append({
+            "name": "home-hosts", "orgId": 1, "type": "file", "folder": "Home hosts",
+            "folderUid": "home-hosts", "disableDeletion": True, "allowUiUpdates": False,
+            "updateIntervalSeconds": 30,
+            "options": {"path": "/etc/grafana/host-dashboards"},
+        })
+    if include_attention:
+        provider["providers"].append({
+            "name": "home-attention", "orgId": 1, "type": "file", "folder": "要対応",
+            "folderUid": "home-attention-folder", "disableDeletion": True,
+            "allowUiUpdates": False, "updateIntervalSeconds": 30,
+            "options": {"path": "/etc/grafana/attention-dashboards"},
+        })
     config = {
         "datasource.yaml": _json(datasource),
         "dashboard-provider.yaml": _json(provider),
@@ -203,6 +228,16 @@ def build_manifest(*, include_kernel_build: bool = False) -> dict:
     }
     if include_kernel_build:
         config["kernel-build-fleet.json"] = _json(_kernel_build_dashboard())
+    if include_rag:
+        from prod_rag_dashboard import dashboard
+        config["rag-overview.json"] = _json(dashboard())
+    if include_host_monitoring:
+        from prod_host_monitoring_dashboard import dashboard as host_dashboard
+        config["ubuntu-desktop-host.json"] = _json(host_dashboard("desktop"))
+        config["typevt-host.json"] = _json(host_dashboard("typevt"))
+    if include_attention:
+        from prod_attention_dashboard import dashboard as attention_dashboard
+        config["home-attention.json"] = _json(attention_dashboard())
     checksum = hashlib.sha256(_json(config).encode("utf-8")).hexdigest()
     container = {
         "name": "grafana", "image": IMAGE, "imagePullPolicy": "IfNotPresent",
@@ -240,7 +275,7 @@ def build_manifest(*, include_kernel_build: bool = False) -> dict:
         },
         "resources": {
             "requests": {"cpu": "50m", "memory": "96Mi"},
-            "limits": {"cpu": "350m", "memory": "512Mi"},
+            "limits": {"cpu": "350m", "memory": "1536Mi"},
         },
     }
     volumes = [
@@ -259,6 +294,32 @@ def build_manifest(*, include_kernel_build: bool = False) -> dict:
     ]
     if include_kernel_build:
         volumes[2]["configMap"]["items"].append({"key": "kernel-build-fleet.json", "path": "kernel-build-fleet.json"})
+    if include_rag:
+        container["volumeMounts"].append({
+            "name": "rag-dashboards", "mountPath": "/etc/grafana/rag-dashboards", "readOnly": True,
+        })
+        volumes.append({"name": "rag-dashboards", "configMap": {
+            "name": CONFIG_NAME, "items": [{"key": "rag-overview.json", "path": "rag-overview.json"}],
+        }})
+    if include_host_monitoring:
+        container["volumeMounts"].append({
+            "name": "host-dashboards", "mountPath": "/etc/grafana/host-dashboards", "readOnly": True,
+        })
+        volumes.append({"name": "host-dashboards", "configMap": {
+            "name": CONFIG_NAME, "items": [
+                {"key": "ubuntu-desktop-host.json", "path": "ubuntu-desktop-host.json"},
+                {"key": "typevt-host.json", "path": "typevt-host.json"},
+            ],
+        }})
+    if include_attention:
+        container["volumeMounts"].append({
+            "name": "attention-dashboards", "mountPath": "/etc/grafana/attention-dashboards",
+            "readOnly": True,
+        })
+        volumes.append({"name": "attention-dashboards", "configMap": {
+            "name": CONFIG_NAME,
+            "items": [{"key": "home-attention.json", "path": "home-attention.json"}],
+        }})
     return {"apiVersion": "v1", "kind": "List", "items": [
         _resource("v1", "ConfigMap", CONFIG_NAME, data=config),
         _resource("apps/v1", "Deployment", GRAFANA, spec={
