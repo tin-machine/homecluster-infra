@@ -68,6 +68,7 @@ jobs:
           set -euo pipefail
           python3 -m venv "${RUNNER_TEMP}/pxe-contract-venv"
           "${RUNNER_TEMP}/pxe-contract-venv/bin/python" -m pip install 'ansible-core==2.20.1'
+          "${RUNNER_TEMP}/pxe-contract-venv/bin/python" -B scripts/ansible/test_builder_capacity_preflight.py
           PATH="${RUNNER_TEMP}/pxe-contract-venv/bin:${PATH}" \
             "${RUNNER_TEMP}/pxe-contract-venv/bin/python" -B \
             ansible/openwrt/roles/openwrt_banip/tests/test_refresh.py
@@ -77,6 +78,7 @@ jobs:
           "${RUNNER_TEMP}/pxe-contract-venv/bin/python" -B scripts/ci/test_openwrt_security_otel.py
           "${RUNNER_TEMP}/pxe-contract-venv/bin/python" -B ansible/openwrt/roles/openwrt_security_capture/tests/test_capture.py
           "${RUNNER_TEMP}/pxe-contract-venv/bin/python" -B ansible/openwrt/roles/openwrt_security_capture/tests/test_reader_auth.py
+          "${RUNNER_TEMP}/pxe-contract-venv/bin/python" -B ansible/openwrt/roles/openwrt_security_capture/tests/test_trigger_auth.py
           "${RUNNER_TEMP}/pxe-contract-venv/bin/python" -B scripts/ci/test_pxe_host_dtb_contract.py
           "${RUNNER_TEMP}/pxe-contract-venv/bin/python" -B scripts/ci/test_host_tailscale_client_vars_contract.py
           "${RUNNER_TEMP}/pxe-contract-venv/bin/python" -B scripts/ci/test_kernel_distcc_contract.py
@@ -113,12 +115,45 @@ jobs:
         shell: bash
         run: bash scripts/ci/check-kubernetes-namespace-metadata.sh
 
+      - name: Validate NFS v3 chart and boot policy
+        run: '"${RUNNER_TEMP}/pxe-contract-venv/bin/python" -B scripts/ci/test_nfs_v3_policy.py'
+
       - name: Validate CLI workspace retained storage and image pin
         shell: bash
         run: |
           terraform -chdir=terraform/env/staging init -backend=false -input=false -lockfile=readonly
           terraform -chdir=terraform/env/staging test -filter=tests/cli_workspace.tftest.hcl -no-color
           terraform -chdir=terraform/env/staging test -filter=tests/openwrt_security_logs.tftest.hcl -no-color
+          terraform -chdir=terraform/env/staging test -filter=tests/security_lab_offline.tftest.hcl -no-color
+          terraform -chdir=terraform/env/staging test -filter=tests/security_lab_pipeline.tftest.hcl -no-color
+          terraform -chdir=terraform/env/staging test -filter=tests/security_lab_logs.tftest.hcl -no-color
+
+      - name: Validate bounded security transfer and receipt recovery
+        run: python3 -B scripts/ci/test_security_lab_transfer.py
+
+      - name: Validate security-lab short logs and durable delivery
+        run: python3 -B scripts/ci/test_security_lab_otel.py
+
+      - name: Validate isolated offline security engines
+        run: python3 -B scripts/ci/check-security-lab-engines.py
+
+      - name: Validate security lab with Terraform 1.14
+        shell: bash
+        run: |
+          set -euo pipefail
+          compat_dir="${RUNNER_TEMP}/terraform-1.14"
+          mkdir -p "${compat_dir}"
+          curl --fail --silent --show-error --location \
+            https://releases.hashicorp.com/terraform/1.14.8/terraform_1.14.8_linux_amd64.zip \
+            --output "${compat_dir}/terraform.zip"
+          printf '%s  %s\n' \
+            56a5d12f47cbc1c6bedb8f5426ae7d5df984d1929572c24b56f4c82e9f9bf709 \
+            "${compat_dir}/terraform.zip" | sha256sum --check --strict -
+          unzip -q "${compat_dir}/terraform.zip" -d "${compat_dir}"
+          "${compat_dir}/terraform" -chdir=terraform/env/staging init -backend=false -input=false -lockfile=readonly
+          "${compat_dir}/terraform" -chdir=terraform/env/staging test -filter=tests/security_lab_offline.tftest.hcl -no-color
+          "${compat_dir}/terraform" -chdir=terraform/env/staging test -filter=tests/security_lab_pipeline.tftest.hcl -no-color
+          "${compat_dir}/terraform" -chdir=terraform/env/staging test -filter=tests/security_lab_logs.tftest.hcl -no-color
 
       - name: Validate staging Loki rendered storage and binary config
         run: bash scripts/ci/check-staging-loki-compat.sh
