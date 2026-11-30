@@ -1,7 +1,13 @@
 variable "julia15_enabled" {
   type        = bool
   description = "Run the Julia 1.5 CPU decision model on staging."
-  default     = true
+  default     = false
+}
+
+variable "julia15_node_selector" {
+  type        = map(string)
+  description = "Optional site-specific worker labels for Julia 1.5."
+  default     = {}
 }
 
 locals {
@@ -66,7 +72,7 @@ resource "kubernetes_deployment_v1" "julia15" {
 
       spec {
         automount_service_account_token = false
-        node_selector = merge(var.workload_node_selector, {
+        node_selector = merge(var.workload_node_selector, var.julia15_node_selector, {
           "kubernetes.io/arch" = "arm64"
           "kubernetes.io/os"   = "linux"
         })
