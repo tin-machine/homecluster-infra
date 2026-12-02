@@ -264,7 +264,12 @@ def main() -> None:
                 for kind, name in (("deployment", "metallb-controller"), ("daemonset", "metallb-speaker")):
                     run(*kube, "rollout", "status", f"{kind}/{name}", "--timeout=180s")
                 if index == 0:
-                    run(*kube, "apply", "-f", "-", data=yaml.safe_dump_all(configs[0]))
+                    config = yaml.safe_dump_all(configs[0])
+                    # Deployment readiness can precede API-server access to the
+                    # admission Service on a fresh cluster.
+                    eventually(lambda: run(*kube, "apply", "--dry-run=server", "--request-timeout=10s",
+                                            "-f", "-", data=config, timeout=20), timeout=90)
+                    run(*kube, "apply", "-f", "-", data=config)
                     app = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "upgrade-echo"}, "spec": {
                         "replicas": 1, "selector": {"matchLabels": {"app": "upgrade-echo"}}, "template": {"metadata": {"labels": {"app": "upgrade-echo"}}, "spec": {
                             "automountServiceAccountToken": False, "containers": [{"name": "echo", "image": CLIENT, "command": ["python", "-m", "http.server", "8080"], "ports": [{"containerPort": 8080}]}]}}}}
