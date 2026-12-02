@@ -45,6 +45,23 @@ jobs:
           terraform fmt -check -diff -recursive
           bash scripts/ci/static-check.sh
 
+      - name: Validate Cloudflare canonical redirects with mock provider
+        shell: bash
+        run: |
+          terraform -chdir=terraform/cloudflare/zone-redirects init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=terraform/cloudflare/zone-redirects test -no-color
+
+      - name: Validate production ARC with mock providers
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arc_root in arc-controller arc-runners; do
+            export TF_DATA_DIR="$RUNNER_TEMP/arc-provider-data/$arc_root"
+            mkdir -p "$TF_DATA_DIR"
+            terraform -chdir="terraform/env/production/$arc_root" init -backend=false -input=false -lockfile=readonly
+            terraform -chdir="terraform/env/production/$arc_root" test -no-color
+          done
+
       - name: Validate PXE producer-consumer contracts
         shell: bash
         run: |
@@ -174,7 +191,15 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_prod_outside_in*.py' -v
 
       - name: Validate prod Grafana renderer and provisioning fixtures
-        run: python3 -m unittest discover -s scripts -p 'test_prod_grafana_render.py' -v
+        run: python3 -m unittest discover -s scripts -p 'test_prod_grafana*.py' -v
+      - name: Validate isolated security Grafana notifications
+        run: python3 scripts/ci/test_prod_security_grafana_image.py
+
+      - name: Validate opt-in NAS metrics and syslog contracts
+        run: python3 -m unittest discover -s scripts -p 'test_prod_nas*.py' -v
+
+      - name: Validate pinned NAS exporters and isolated UDP log delivery
+        run: python3 scripts/ci/check-prod-nas-images.py
 
       - name: Validate prod O3 alert rule source-only fixtures
         run: python3 -m unittest discover -s scripts -p 'test_prod_alert_rules_render.py' -v
