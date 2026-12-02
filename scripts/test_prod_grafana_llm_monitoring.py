@@ -1,7 +1,9 @@
 import json
+import re
 import unittest
 from prod_prometheus_config_render import build_manifest
 from prod_grafana_terraform_input import terraform_manifest
+from prod_llm_dashboard import DASHBOARD_FILE, UID
 from test_prod_outside_in_render import fixture
 
 class LlmMonitoringTests(unittest.TestCase):
@@ -19,7 +21,14 @@ class LlmMonitoringTests(unittest.TestCase):
         self.assertEqual(job["static_configs"],[{"targets":["192.0.2.23:8080"]}])
         self.assertEqual(job["scrape_interval"],"15s");self.assertEqual(job["scrape_timeout"],"5s")
         self.assertEqual(job["sample_limit"],200)
-        self.assertEqual(job["metric_relabel_configs"],[{"action":"keep","source_labels":["__name__"],"regex":"llamacpp:requests_processing|llamacpp:requests_deferred"}])
+        self.assertEqual(job["metric_relabel_configs"], [
+            {"action": "keep", "source_labels": ["__name__"], "regex": "llamacpp:.*"},
+        ])
+        keep = job["metric_relabel_configs"][0]["regex"]
+        for metric in ("requests_processing", "requests_deferred", "prompt_tokens_cached_total",
+                       "spec_decode_num_accepted_tokens_per_pos_total"):
+            self.assertIsNotNone(re.fullmatch(keep, "llamacpp:" + metric))
+        self.assertIsNone(re.fullmatch(keep, "process_cpu_seconds_total"))
         self.assertEqual(new["NetworkPolicy"]["spec"]["egress"][:-1],old["NetworkPolicy"]["spec"]["egress"])
         self.assertEqual(new["NetworkPolicy"]["spec"]["egress"][-1],{"to":[{"ipBlock":{"cidr":"192.0.2.23/32"}}],"ports":[{"protocol":"TCP","port":8080}]})
         self.assertEqual(new["Deployment"]["spec"]["template"]["spec"],old["Deployment"]["spec"]["template"]["spec"])
@@ -35,5 +44,47 @@ class LlmMonitoringTests(unittest.TestCase):
     def test_llm_address_requires_prometheus_site(self):
         with self.assertRaises(ValueError):
             terraform_manifest(llm_address="192.0.2.23")
+
+    def test_dashboard_uses_existing_staging_mount_and_only_the_matching_host(self):
+        site = fixture()
+        site["metrics_targets"] = [
+            {"name": "llm-node", "target": "192.0.2.23:9100"},
+            {"name": "other-node", "target": "192.0.2.24:9100"},
+        ]
+        before = terraform_manifest(prometheus_site=site)
+        after = terraform_manifest(prometheus_site=site, llm_address="192.0.2.23")
+        old_config, old_deployment = before["items"][:2]
+        config, deployment = after["items"][:2]
+        self.assertEqual(set(config["data"]) - set(old_config["data"]), {DASHBOARD_FILE})
+        for key, value in old_config["data"].items():
+            self.assertEqual(config["data"][key], value)
+        dashboard = json.loads(config["data"][DASHBOARD_FILE])
+        self.assertEqual(dashboard["uid"], UID)
+        template = deployment["spec"]["template"]
+        mounted = next(volume for volume in template["spec"]["volumes"]
+                       if volume["name"] == "dashboards")
+        self.assertIn({"key": DASHBOARD_FILE, "path": DASHBOARD_FILE},
+                      mounted["configMap"]["items"])
+        self.assertNotEqual(template["metadata"]["annotations"]["checksum/provisioning"],
+                            old_deployment["spec"]["template"]["metadata"]["annotations"]["checksum/provisioning"])
+        llm_panels = dashboard["panels"][:6]
+        self.assertTrue(all('job="local-llm"' in target["expr"] for panel in llm_panels
+                            for target in panel["targets"]))
+        host_panels = dashboard["panels"][6:]
+        self.assertEqual(len(host_panels), 4)
+        for panel in host_panels:
+            for target in panel["targets"]:
+                self.assertIn('job="staging-node-exporter",node_name="llm-node"', target["expr"])
+
+    def test_dashboard_without_matching_exporter_only_shows_llm(self):
+        site = fixture()
+        site["metrics_targets"] = [{"name": "other-node", "target": "192.0.2.24:9100"}]
+        manifest = terraform_manifest(prometheus_site=site, llm_address="100.100.1.1")
+        dashboard = json.loads(manifest["items"][0]["data"][DASHBOARD_FILE])
+        self.assertEqual(len(dashboard["panels"]), 6)
+        for panel in dashboard["panels"]:
+            self.assertEqual(panel["datasource"]["uid"], "prod-prometheus")
+            self.assertEqual(len({target["refId"] for target in panel["targets"]}),
+                             len(panel["targets"]))
 
 if __name__=="__main__":unittest.main()
