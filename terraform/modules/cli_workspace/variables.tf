@@ -20,7 +20,7 @@ variable "node_name" {
   type = string
   validation {
     condition     = length(trimspace(var.node_name)) > 0
-    error_message = "A staging node name is required."
+    error_message = "A workspace node name is required."
   }
 }
 
@@ -120,5 +120,66 @@ variable "ssh_tailnet_hostname" {
   validation {
     condition     = length(var.ssh_tailnet_hostname) <= 63 && can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", var.ssh_tailnet_hostname))
     error_message = "The tailnet hostname must be one DNS label."
+  }
+}
+
+variable "environment" {
+  type    = string
+  default = "staging"
+  validation {
+    condition     = contains(["staging", "production"], var.environment)
+    error_message = "Environment must be staging or production."
+  }
+}
+
+variable "replicas" {
+  type    = number
+  default = 1
+  validation {
+    condition     = contains([0, 1], var.replicas)
+    error_message = "Workspace replicas must be 0 or 1 to prevent concurrent writers."
+  }
+}
+
+variable "ssh_tailnet_tags" {
+  type    = list(string)
+  default = ["tag:cli-workspace-stg"]
+  validation {
+    condition     = length(var.ssh_tailnet_tags) > 0 && alltrue([for tag in var.ssh_tailnet_tags : can(regex("^tag:[a-z0-9][a-z0-9-]*$", tag))])
+    error_message = "At least one valid tag:<name> is required."
+  }
+}
+
+variable "cpu_limit" {
+  type    = string
+  default = null
+  validation {
+    condition     = var.cpu_limit == null ? true : can(regex("^[1-9][0-9]*(m)?$", var.cpu_limit))
+    error_message = "CPU limit must be null, positive whole cores, or positive millicores."
+  }
+}
+
+variable "memory_limit" {
+  type    = string
+  default = "4Gi"
+  validation {
+    condition     = can(regex("^[1-9][0-9]*(Mi|Gi)$", var.memory_limit))
+    error_message = "Memory limit must be a positive Mi or Gi quantity."
+  }
+}
+
+variable "nas_mount_options" {
+  type        = list(string)
+  default     = []
+  description = "Nonempty options select a static NFS PV; empty preserves inline NFS."
+}
+
+variable "runtime_class_name" {
+  type        = string
+  default     = null
+  description = "Optional preconfigured RuntimeClass, for example a dedicated snapshotter."
+  validation {
+    condition     = var.runtime_class_name == null ? true : (length(var.runtime_class_name) <= 63 && can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", var.runtime_class_name)))
+    error_message = "RuntimeClass must be null or a Kubernetes DNS label."
   }
 }
