@@ -167,7 +167,7 @@ resource "helm_release" "kube_state_metrics" {
   name             = local.kube_state_metrics_release
   repository       = "https://prometheus-community.github.io/helm-charts"
   chart            = "kube-state-metrics"
-  version          = "8.8.0"
+  version          = "9.0.1"
   namespace        = kubernetes_namespace.observability.metadata[0].name
   create_namespace = false
 
@@ -323,7 +323,7 @@ resource "helm_release" "otel_collector" {
   name             = local.otel_collector_release
   repository       = "https://open-telemetry.github.io/opentelemetry-helm-charts"
   chart            = "opentelemetry-collector"
-  version          = "0.178.1"
+  version          = "0.179.1"
   namespace        = kubernetes_namespace.observability.metadata[0].name
   create_namespace = false
 
