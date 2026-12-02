@@ -40,9 +40,6 @@ def terraform_manifest(*, include_rag: bool = False, folder_uid: str = "",
         raise ValueError("invalid folder UID")
     host_addresses = {name: address for name, address in
                       (("desktop", desktop_host_address), ("typevt", typevt_host_address)) if address}
-    manifest = build_manifest(include_rag=include_rag, folder_uid=folder_uid,
-                              include_host_monitoring=bool(host_addresses),
-                              include_attention=include_attention)
     if rag_address and not include_rag:
         raise ValueError("RAG scrape requires the dashboard")
     if include_rag and (prometheus_site is None or not rag_address):
@@ -53,10 +50,23 @@ def terraform_manifest(*, include_rag: bool = False, folder_uid: str = "",
         raise ValueError("LLM monitoring requires the Prometheus site")
     if include_prod_host and (prometheus_site is None or not prometheus_site.get("prod_metrics_target")):
         raise ValueError("production host exporter requires an explicit prod metrics target")
+    prometheus_items = []
+    llm_node_name = ""
     if prometheus_site is not None:
-        manifest["items"].extend(prometheus_manifest(
+        prometheus_items = prometheus_manifest(
             prometheus_site, rag_address=rag_address, llm_address=llm_address,
-            host_addresses=host_addresses)["items"])
+            host_addresses=host_addresses)["items"]
+        if llm_address:
+            llm_node_name = next(
+                (entry["name"] for entry in prometheus_site.get("metrics_targets", [])
+                 if entry["target"] == f"{llm_address}:9100"),
+                "",
+            )
+    manifest = build_manifest(include_rag=include_rag, folder_uid=folder_uid,
+                              include_host_monitoring=bool(host_addresses),
+                              include_attention=include_attention,
+                              include_llm=bool(llm_address), llm_node_name=llm_node_name)
+    manifest["items"].extend(prometheus_items)
     if include_prod_host:
         from prod_node_host_monitoring import add_dashboard, exporter
         add_dashboard(manifest)

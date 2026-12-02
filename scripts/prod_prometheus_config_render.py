@@ -92,7 +92,7 @@ def build_manifest(site: dict, *, rag_address: str = "", llm_address: str = "",
             "scrape_interval": "15s", "scrape_timeout": "5s", "sample_limit": 200,
             "static_configs": [{"targets": [llm_address + ":8080"]}],
             "metric_relabel_configs": [{"action": "keep", "source_labels": ["__name__"],
-                "regex": "llamacpp:requests_processing|llamacpp:requests_deferred"}],
+                "regex": "llamacpp:.*"}],
         })
         policy["spec"]["egress"].append({
             "to": [{"ipBlock": {"cidr": llm_address + "/32"}}],
