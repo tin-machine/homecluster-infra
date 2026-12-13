@@ -30,6 +30,9 @@ if cmp -s "$candidate" "$dir/applied.yaml" &&
    (cd / && sha256sum -c "$dir/active.sha256" >/dev/null 2>&1) && resolve "$port"; then
     exit 0
 fi
+# Some releases migrate the checked file in place.  Keep the exact requested
+# bytes for comparison on the next run, and activate the checked configuration.
+cp "$candidate" "$tmp/requested.yaml"
 /usr/bin/AdGuardHome --check-config -c "$candidate" -w /var/lib/adguardhome
 cp -p "$active" "$tmp/previous.yaml"
 was_running=0
@@ -62,6 +65,6 @@ if ! activate || ! "$agh" enable; then
     echo 'resolver activation failed, restored previous settings' >&2
     exit 1
 fi
-cp "$candidate" "$dir/applied.yaml"
+cp "$tmp/requested.yaml" "$dir/applied.yaml"
 sha256sum "$active" > "$dir/active.sha256"
 echo configuration-applied
