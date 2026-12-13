@@ -45,7 +45,7 @@ clients:
         schedule:
           time_zone: Asia/Tokyo
 {% for day in ['mon','tue','wed','thu','fri','sat','sun'] %}
-          {{ day }}: {start: 6h, end: 22h}
+          {{ day }}: {start: 6h, end: {{ openwrt_family_dns_block_start_hour }}h}
 {% endfor %}
 {% else %}
     []
