@@ -4,3 +4,5 @@ openwrt_family_dns_lan_ipv6: ""
 openwrt_family_dns_school_ips: []
 openwrt_family_dns_block_start_hour: 22
 openwrt_family_dns_scheduled_domains: []
+openwrt_family_dns_ad_client_ips: []
+openwrt_family_dns_ad_lan_mac: ""

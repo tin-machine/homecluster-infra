@@ -37,9 +37,11 @@ was_running=0
 restore() {
     "$agh" stop || true
     cp -p "$tmp/previous.yaml" "$active"
-    if [ -n "$old_port" ]; then uci set "$key=$old_port"; else uci -q delete "$key" || true; fi
-    uci commit dhcp
-    "$dnsmasq" restart
+    if [ "${old_port:-53}" != "$want_local" ]; then
+        if [ -n "$old_port" ]; then uci set "$key=$old_port"; else uci -q delete "$key" || true; fi
+        uci commit dhcp
+        "$dnsmasq" restart
+    fi
     if [ "$was_running" = 1 ]; then "$agh" start; fi
 }
 activate() {

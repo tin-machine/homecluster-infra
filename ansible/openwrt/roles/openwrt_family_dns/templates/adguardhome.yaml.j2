@@ -18,13 +18,24 @@ dns:
   anonymize_client_ip: false
 filtering:
   protection_enabled: true
-  filtering_enabled: true
+  filtering_enabled: {{ 'false' if openwrt_family_dns_ad_client_ips else 'true' }}
+{% if openwrt_family_dns_ad_client_ips or openwrt_family_dns_ad_lan_mac %}
+  filters_update_interval: 24
+{% endif %}
   blocking_mode: nxdomain
   blocked_services:
     ids: []
     schedule:
       time_zone: Local
+{% if openwrt_family_dns_ad_client_ips or openwrt_family_dns_ad_lan_mac %}
+filters:
+  - enabled: true
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt
+    name: AdGuard DNS filter
+    id: 1
+{% else %}
 filters: []
+{% endif %}
 whitelist_filters: []
 user_rules: []
 clients:
@@ -54,7 +65,14 @@ clients:
 {% for day in ['mon','tue','wed','thu','fri','sat','sun'] %}
           {{ day }}: {start: 6h, end: {{ openwrt_family_dns_block_start_hour }}h}
 {% endfor %}
-{% else %}
+{% endif %}
+{% if openwrt_family_dns_ad_client_ips %}
+    - name: ad-filter-client
+      ids: {{ openwrt_family_dns_ad_client_ips | to_json }}
+      use_global_settings: false
+      filtering_enabled: true
+      use_global_blocked_services: true
+{% elif not openwrt_family_dns_school_ips %}
     []
 {% endif %}
 dhcp:
