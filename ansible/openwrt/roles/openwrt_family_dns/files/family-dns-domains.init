@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+START=25
+USE_PROCD=1
+
+start_service() {
+    procd_open_instance
+    procd_set_param command /usr/bin/dnsdist --supervised -C /etc/family-dns-domains.conf
+    procd_set_param user dnsdist
+    procd_set_param group dnsdist
+    procd_set_param respawn
+    procd_close_instance
+}

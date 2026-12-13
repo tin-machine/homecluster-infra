@@ -1,0 +1,56 @@
+---
+- name: Check whether the scheduled DNS service is already installed
+  ansible.builtin.stat:
+    path: /etc/init.d/family-dns-domains
+  register: family_dns_domains_existing
+
+- name: Check the loopback UDP and TCP ports before the first install
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import socket
+        for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+            with socket.socket(socket.AF_INET, kind) as listener:
+                listener.bind(("127.0.0.1", 5533))
+  changed_when: false
+  when: not family_dns_domains_existing.stat.exists
+
+- name: Install loopback DNS time policy
+  ansible.builtin.template:
+    src: scheduled-domains.conf.j2
+    dest: /etc/family-dns-domains.conf
+    owner: root
+    group: dnsdist
+    mode: '0640'
+    validate: '/usr/bin/dnsdist --check-config -C %s'
+  register: family_dns_domains_config
+
+- name: Install the dedicated procd service
+  ansible.builtin.copy:
+    src: family-dns-domains.init
+    dest: /etc/init.d/family-dns-domains
+    mode: '0755'
+  register: family_dns_domains_init
+
+- name: Enable and start the scheduled upstream
+  ansible.builtin.shell: |
+    set -eu
+    svc=/etc/init.d/family-dns-domains
+    if ! "$svc" enabled; then "$svc" enable; echo enabled; fi
+    if ! "$svc" running; then
+      "$svc" start
+      echo started
+    elif [ "{{ (family_dns_domains_config.changed or family_dns_domains_init.changed) | ternary('1', '0') }}" = 1 ]; then
+      "$svc" restart
+      echo restarted
+    fi
+  register: family_dns_domains_service
+  changed_when: family_dns_domains_service.stdout | length > 0
+
+- name: Wait for the local DNS listener before switching AdGuard Home
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 5533
+    timeout: 15

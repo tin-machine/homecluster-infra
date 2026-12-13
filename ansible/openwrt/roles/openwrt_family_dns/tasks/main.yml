@@ -9,10 +9,20 @@
       - openwrt_family_dns_upstream not in [ansible_host, '127.0.0.1', '::1', openwrt_family_dns_lan_ipv6]
       - openwrt_family_dns_admin_hash is match('^\$2[aby]\$[0-9]{2}\$.{53}$')
       - openwrt_family_dns_school_ips | type_debug == 'list'
+      - openwrt_family_dns_scheduled_domains | type_debug == 'list'
       - openwrt_family_dns_block_start_hour is integer
       - 6 < openwrt_family_dns_block_start_hour < 24
     quiet: true
   no_log: true
+
+- name: Validate scheduled DNS suffixes before rendering forwarding rules
+  ansible.builtin.assert:
+    that:
+      - item is string
+      - item | length <= 253
+      - item is match('^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}\Z')
+    quiet: true
+  loop: "{{ openwrt_family_dns_scheduled_domains }}"
 
 - name: Require a distinct upstream IP and individual client addresses
   ansible.builtin.command:
@@ -78,7 +88,9 @@
 
 - name: Install resolver and on-device reporting dependencies
   vars:
-    family_dns_packages: [adguardhome, zoneinfo-asia, libpsl5, bind-dig]
+    family_dns_packages: >-
+      {{ ['adguardhome', 'zoneinfo-asia', 'libpsl5', 'bind-dig'] +
+         (['dnsdist'] if family_dns_scheduled_domains_enabled else []) }}
   block:
     - name: Check installed dependencies
       ansible.builtin.command:
@@ -122,6 +134,13 @@
     dest: /etc/family-dns/apply-dns
     mode: '0700'
 
+- name: Prepare scheduled upstream before routing client queries to it
+  ansible.builtin.include_tasks:
+    file: scheduled-domains.yml
+    apply:
+      tags: [family_dns]
+  when: family_dns_scheduled_domains_enabled
+
 - name: Activate and test resolver configuration
   ansible.builtin.command:
     argv:
@@ -133,6 +152,22 @@
       - "{{ family_dns_rendered.checksum }}"
   register: family_dns_activate
   changed_when: "'configuration-applied' in family_dns_activate.stdout"
+
+- name: Remove the optional forwarding service after removing its client routes
+  ansible.builtin.shell: |
+    set -eu
+    svc=/etc/init.d/family-dns-domains
+    if [ -x "$svc" ]; then
+      if "$svc" enabled; then "$svc" disable; fi
+      if "$svc" running; then "$svc" stop; fi
+    fi
+    if [ -e "$svc" ] || [ -e /etc/family-dns-domains.conf ]; then
+      rm -f "$svc" /etc/family-dns-domains.conf
+      echo removed
+    fi
+  register: family_dns_domains_cleanup
+  changed_when: "'removed' in family_dns_domains_cleanup.stdout"
+  when: not family_dns_scheduled_domains_enabled
 
 - name: Install on-demand local query log report
   ansible.builtin.copy:
