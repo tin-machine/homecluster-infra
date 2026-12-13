@@ -6,7 +6,11 @@
       - owrt_device_raw == 'openwrt,one'
       - openwrt_family_dns_port | int in [53, 5354]
       - openwrt_family_dns_upstream is defined
-      - openwrt_family_dns_upstream not in [ansible_host, '127.0.0.1', '::1', openwrt_family_dns_lan_ipv6]
+      - openwrt_family_dns_ad_client_ips | type_debug == 'list'
+      - (openwrt_family_dns_ad_client_ips | intersect(openwrt_family_dns_school_ips) | length) == 0
+      - openwrt_family_dns_ad_lan_mac is string
+      - not openwrt_family_dns_ad_lan_mac or openwrt_family_dns_ad_lan_mac is match('^(?:[0-9a-f][02468ace]:)(?:[0-9a-f]{2}:){4}[0-9a-f]{2}\Z')
+      - not openwrt_family_dns_ad_lan_mac or (openwrt_family_dns_port | int == 5354 and openwrt_family_dns_lan_ipv6 and not openwrt_family_dns_ad_client_ips and not openwrt_family_dns_school_ips)
       - openwrt_family_dns_admin_hash is match('^\$2[aby]\$[0-9]{2}\$.{53}$')
       - openwrt_family_dns_school_ips | type_debug == 'list'
       - openwrt_family_dns_scheduled_domains | type_debug == 'list'
@@ -36,7 +40,10 @@
         upstream = ipaddress.ip_address(sys.argv[1])
         local = {ipaddress.ip_address(ip) for ip in sys.argv[2:4] if ip}
         clients = json.loads(sys.argv[4])
-        if upstream.is_loopback or upstream.is_unspecified or upstream.is_multicast or upstream in local:
+        sidecar = sys.argv[5] == "5354" and bool(sys.argv[6])
+        if sidecar and (ipaddress.ip_address(sys.argv[2]).version != 4 or ipaddress.ip_address(sys.argv[3]).version != 6):
+            sys.exit("the auxiliary listener requires both LAN addresses")
+        if (upstream.is_loopback and not (sidecar and str(upstream) == "127.0.0.1")) or upstream.is_unspecified or upstream.is_multicast or upstream in local:
             sys.exit("upstream must be a distinct unicast resolver")
         for client in clients:
             if not isinstance(client, str):
@@ -47,7 +54,9 @@
       - "{{ openwrt_family_dns_upstream }}"
       - "{{ ansible_host }}"
       - "{{ openwrt_family_dns_lan_ipv6 }}"
-      - "{{ openwrt_family_dns_school_ips | to_json }}"
+      - "{{ (openwrt_family_dns_school_ips + openwrt_family_dns_ad_client_ips) | to_json }}"
+      - "{{ openwrt_family_dns_port | string }}"
+      - "{{ openwrt_family_dns_ad_lan_mac }}"
   changed_when: false
   check_mode: false
   no_log: true

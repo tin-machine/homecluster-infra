@@ -261,3 +261,12 @@ ansible -i /path/to/site-inventory.yml router.example -m ansible.builtin.raw -a 
 - router config backup を private storage へ取得していない状態で `network` tag を apply しようとしている。
 - out-of-band recovery を要求する変更なのに、物理 access、OpenWrt recovery path、または router serial console のいずれも確認できていない。
 - OpenWrt の tagless apply を要求される。
+
+
+### 端末限定の広告 DNS
+
+既存の family DNS では DHCP 予約済みの端末 IP を `openwrt_family_dns_ad_client_ips` に登録する。標準の AdGuard DNS filter を24時間ごとに更新し、その端末だけで使う。学校端末の時間制限とは独立している。
+
+主ルーターの既存 DNS を維持する場合は、IPv4・IPv6 の LAN アドレス、専用管理者ハッシュ、上流 `127.0.0.1`、ポート `5354`、対象端末の Wi-Fi MAC `openwrt_family_dns_ad_lan_mac` を inventory に設定する。`ansible/openwrt` で `ansible-playbook -i "$inventory" ad-dns-sidecar.yml --limit "$target"` を使う。広告ドメインの遮断を確認してから、LAN でその MAC の TCP/UDP 53 だけを転送する。IPv6 の一時アドレスにも対応する。通常 DNS とフィルターの双方で一般ドメインを照会し、広告ドメインの結果が異なることを確認する。
+
+転送を解除するときは保存済みの `/etc/nftables.d/80-family-dns-ad.nft` を include 対象外に退避し、`family_dns_ad_nat` と `family_dns_ad_input` を `inet fw4` から取り除く。専用リスナーを停止する場合は、先にこの転送解除を行う。

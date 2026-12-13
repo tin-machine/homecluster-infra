@@ -1,0 +1,47 @@
+---
+- name: Manage the optional ad-filtering DNS listener on a primary router
+  hosts: openwrt
+  gather_facts: false
+  become: false
+  pre_tasks:
+    - name: Verify the auxiliary profile before touching the primary DNS service
+      ansible.builtin.assert:
+        that:
+          - openwrt_family_dns_port | default(0) | int == 5354
+          - openwrt_family_dns_ad_lan_mac is defined
+          - openwrt_family_dns_ad_lan_mac | length == 17
+    - name: Check the configured listener addresses on the LAN bridge
+      ansible.builtin.raw: ip -o addr show dev br-lan
+      register: sidecar_addresses
+      changed_when: false
+    - name: Verify both inventory addresses belong to this bridge
+      ansible.builtin.assert:
+        that:
+          - "(' inet ' ~ ansible_host ~ '/') in sidecar_addresses.stdout"
+          - "(' inet6 ' ~ openwrt_family_dns_lan_ipv6 ~ '/') in sidecar_addresses.stdout"
+    - name: Verify the shared DNS resolver is active on the normal port
+      ansible.builtin.raw: >-
+        port=$(uci -q get dhcp.@dnsmasq[0].port || true);
+        test "${port:-53}" = 53 && /etc/init.d/dnsmasq running
+      changed_when: false
+    - name: Require unused auxiliary ports for a new enrollment
+      ansible.builtin.raw: |
+        test -f /etc/family-dns/enrolled || ! netstat -lnut | grep -Eq ':(3000|5354)[[:space:]]'
+      changed_when: false
+  roles:
+    - openwrt_detect
+    - openwrt_family_dns
+  tasks:
+    - name: Wait for subscribed rules before directing client traffic
+      ansible.builtin.shell: >-
+        dig @127.0.0.1 -p 5354 pagead2.googlesyndication.com A +time=2 +tries=1 +noall +comments
+        | grep -q 'status: NXDOMAIN'
+      register: sidecar_ad_probe
+      retries: 30
+      delay: 4
+      until: sidecar_ad_probe.rc == 0
+      changed_when: false
+    - name: Activate the MAC-scoped IPv4 and IPv6 DNS rules
+      ansible.builtin.include_role:
+        name: openwrt_family_dns
+        tasks_from: ad-route.yml
