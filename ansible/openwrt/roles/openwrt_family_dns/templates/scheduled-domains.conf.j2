@@ -1,8 +1,7 @@
 -- AdGuard Home selects the client and the DNS suffix before forwarding here.
 setLocal("127.0.0.1:5533")
 setACL({"127.0.0.1/32"})
-setSecurityPollSuffix("")
-newServer({address={{ openwrt_family_dns_upstream | to_json }}}):setUp()
+newServer({address={{ openwrt_family_dns_upstream | to_json }}})
 
 local function isBlocked()
     local hourJST = (tonumber(os.date("!%H")) + 9) % 24
