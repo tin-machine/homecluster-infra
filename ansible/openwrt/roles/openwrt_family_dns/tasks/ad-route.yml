@@ -1,0 +1,37 @@
+---
+- name: Stage the rules for the auxiliary DNS listener
+  ansible.builtin.template:
+    src: ad-route.nft.j2
+    dest: /etc/family-dns/ad-route.nft
+    mode: '0600'
+
+- name: Install the two owned chains without restarting the shared firewall
+  ansible.builtin.shell: |
+    set -eu
+    src=/etc/family-dns/ad-route.nft
+    dest=/etc/nftables.d/80-family-dns-ad.nft
+    tmp=$(mktemp)
+    trap 'rm -f "$tmp"' EXIT
+    if [ -e "$dest" ]; then
+        grep -Fqx '# Managed by Ansible. Included inside table inet fw4.' "$dest"
+    fi
+    present=0
+    for chain in family_dns_ad_nat family_dns_ad_input; do
+        if nft list chain inet fw4 "$chain" >/dev/null 2>&1; then
+            test -f "$dest"
+            echo "delete chain inet fw4 $chain" >> "$tmp"
+            present=$((present + 1))
+        fi
+    done
+    if [ "$present" = 2 ] && cmp -s "$src" "$dest"; then exit 0; fi
+    { echo 'table inet fw4 {'; cat "$src"; echo '}'; } >> "$tmp"
+    nft --check --file "$tmp"
+    cp "$src" "$dest.new"
+    if ! nft --file "$tmp"; then
+        rm -f "$dest.new"
+        exit 1
+    fi
+    mv "$dest.new" "$dest"
+    echo rules-applied
+  register: family_dns_ad_route
+  changed_when: "'rules-applied' in family_dns_ad_route.stdout"

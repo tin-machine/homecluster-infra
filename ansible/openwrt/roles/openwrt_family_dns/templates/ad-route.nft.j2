@@ -1,0 +1,12 @@
+# Managed by Ansible. Included inside table inet fw4.
+chain family_dns_ad_nat {
+    type nat hook prerouting priority dstnat - 5; policy accept;
+    iifname "br-lan" ether saddr {{ openwrt_family_dns_ad_lan_mac }} meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 counter dnat ip to {{ ansible_host }}:5354
+    iifname "br-lan" ether saddr {{ openwrt_family_dns_ad_lan_mac }} meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 counter dnat ip6 to [{{ openwrt_family_dns_lan_ipv6 }}]:5354
+}
+chain family_dns_ad_input {
+    type filter hook input priority filter - 5; policy accept;
+    iifname "lo" accept
+    iifname "br-lan" ether saddr {{ openwrt_family_dns_ad_lan_mac }} accept
+    meta l4proto { tcp, udp } th dport 5354 drop
+}
