@@ -70,7 +70,7 @@ class LlmMonitoringTests(unittest.TestCase):
         llm_panels = dashboard["panels"][:6]
         self.assertTrue(all('job="local-llm"' in target["expr"] for panel in llm_panels
                             for target in panel["targets"]))
-        host_panels = dashboard["panels"][6:]
+        host_panels = dashboard["panels"][6:10]
         self.assertEqual(len(host_panels), 4)
         for panel in host_panels:
             for target in panel["targets"]:
@@ -81,10 +81,39 @@ class LlmMonitoringTests(unittest.TestCase):
         site["metrics_targets"] = [{"name": "other-node", "target": "192.0.2.24:9100"}]
         manifest = terraform_manifest(prometheus_site=site, llm_address="100.100.1.1")
         dashboard = json.loads(manifest["items"][0]["data"][DASHBOARD_FILE])
-        self.assertEqual(len(dashboard["panels"]), 6)
+        self.assertEqual(len(dashboard["panels"]), 10)
         for panel in dashboard["panels"]:
             self.assertEqual(panel["datasource"]["uid"], "prod-prometheus")
             self.assertEqual(len({target["refId"] for target in panel["targets"]}),
                              len(panel["targets"]))
+
+    def test_llm_detail_and_pi_desktop_opt_in(self):
+        site = fixture()
+        result = terraform_manifest(prometheus_site=site, llm_address="192.0.2.23",
+                                    desktop_host_address="192.0.2.24")
+        cm, deploy = result["items"][:2]
+        pi = json.loads(cm["data"]["pi-coding-agent.json"])
+        llm = json.loads(cm["data"][DASHBOARD_FILE])
+        self.assertEqual(pi["uid"], "pi-coding-agent")
+        self.assertEqual(pi["templating"]["list"][1]["query"], "40")
+        self.assertEqual(len(pi["panels"]), 16)
+        self.assertEqual(len(llm["panels"]), 18)
+        mounted = next(v for v in deploy["spec"]["template"]["spec"]["volumes"]
+                       if v["name"] == "dashboards")
+        self.assertIn({"key": "pi-coding-agent.json", "path": "pi-coding-agent.json"},
+                      mounted["configMap"]["items"])
+        for dash in (llm, pi):
+            self.assertEqual(len(dash["panels"]), len({p["id"] for p in dash["panels"]}))
+            for panel in dash["panels"]:
+                self.assertEqual(panel["datasource"]["uid"], "prod-prometheus")
+                for target in panel["targets"]:
+                    if "hc_" in target["expr"]:
+                        self.assertIn('job="ubuntu-desktop-node-exporter"', target["expr"])
+        names = set(re.findall(r"llamacpp:[a-z_]+", json.dumps(llm)))
+        self.assertEqual(len(names), 15)
+        for args in ({"llm_address": "192.0.2.23"}, {"desktop_host_address": "192.0.2.24"},
+                     {"llm_address": "192.0.2.23", "typevt_host_address": "192.0.2.24"}):
+            disabled = terraform_manifest(prometheus_site=site, **args)
+            self.assertNotIn("pi-coding-agent.json", disabled["items"][0]["data"])
 
 if __name__=="__main__":unittest.main()
