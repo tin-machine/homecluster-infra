@@ -1,0 +1,84 @@
+---
+- name: Require exactly one reserved IPv4 client and an explicit capture interface
+  ansible.builtin.assert:
+    that:
+      - openwrt_family_dns_school_ips | length == 1
+      - openwrt_family_video_interface is defined
+      - openwrt_family_video_reservation is defined
+      - openwrt_pkg_manager == 'apk'
+      - owrt_device_raw == 'openwrt,one'
+
+- name: Check video filter dependencies
+  ansible.builtin.command:
+    argv: [apk, info, -e, libndpi, scapy, tcpdump-mini]
+  register: video_packages
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install video filter dependencies
+  ansible.builtin.include_role:
+    name: openwrt_package
+    apply:
+      tags: [family_video_filter]
+  vars:
+    openwrt_package_names: [libndpi, scapy, tcpdump-mini]
+  when: video_packages.rc != 0
+
+- name: Create private video filter directory
+  ansible.builtin.file:
+    path: /etc/family-video
+    state: directory
+    mode: '0700'
+
+- name: Install video filter and native library adapter
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/family-video/{{ item }}"
+    mode: '0700'
+  loop: [family-video-filter, family_video_ndpi.py]
+  register: video_program
+
+- name: Validate and install scoped video filter settings
+  ansible.builtin.copy:
+    content: "{{ video_settings | to_nice_json }}\n"
+    dest: /etc/family-video/config.json
+    mode: '0600'
+    validate: /etc/family-video/family-video-filter --check %s
+  vars:
+    video_settings:
+      client: "{{ openwrt_family_dns_school_ips | first }}"
+      resolvers: "{{ ([ansible_host] + (openwrt_family_video_additional_resolvers | default([]))) | unique | list }}"
+      interface: "{{ openwrt_family_video_interface }}"
+      reservation: "{{ openwrt_family_video_reservation }}"
+      start_hour: "{{ openwrt_family_dns_block_start_hour | int }}"
+  register: video_config
+
+- name: Install video filter supervision
+  ansible.builtin.copy:
+    src: family-video.init
+    dest: /etc/init.d/family-video
+    mode: '0755'
+  register: video_init
+
+- name: Enable and start the video filter
+  ansible.builtin.shell: |
+    set -eu
+    svc=/etc/init.d/family-video
+    /etc/family-video/family-video-filter --check /etc/family-video/config.json
+    changed=0
+    if ! "$svc" enabled; then "$svc" enable; changed=1; fi
+    if ! "$svc" running; then "$svc" start; changed=1
+    elif [ "{{ 'yes' if video_config.changed or video_program.changed or video_init.changed else 'no' }}" = yes ]; then
+      "$svc" restart; changed=1
+    fi
+    for delay in 1 1 2 3 4; do
+      if "$svc" running && nft list chain inet family_video enforce >/dev/null 2>&1; then
+        echo "changed=$changed"; exit 0
+      fi
+      sleep "$delay"
+    done
+    echo 'filter failed to become ready' >&2
+    exit 1
+  register: video_activate
+  changed_when: "'changed=1' in video_activate.stdout"
