@@ -164,19 +164,43 @@ def pi_dashboard():
     for item in items:
         item["description"] = ("共有 GPU 全体の観測区間のみ。待機電力を含む。Pi 個別の消費分ではありません。"
                                if item["id"] in (9, 10, 16) else
-                               "選択期間の終点での保存台帳の累計。goal は通常実行、comparison は比較実験。未記録の結果や時間は集計対象外。")
+                               "選択期間の終点での保存台帳の累計。goal は通常実行、comparison は初版比較、retry は同じ初版からの修正実験の追加分。未記録の結果や時間は集計対象外。")
     items[0]["description"] += " 初版の最初の固定テストに通った件数 ÷ 判定できた件数。Issue の完了率とは別です。"
     items[2]["description"] += " 修正を担当したモデル別。"
     items[3]["description"] += " レビューを担当したモデル別。"
+    def rate(numerator, denominator):
+        return f"100 * sum({metric(numerator)}) / (sum({metric(denominator)}) > 0)"
+
+    # One denominator for all thresholds. A pass before N counts at N as well.
+    for attempt in range(4):
+        title = "初版" if not attempt else f"修正{attempt}回以内"
+        item = stat(17 + attempt, f"Bonsai 累積テスト通過率（{title}）",
+                    rate(f"retry_passed_{attempt}", "retry_samples"), "percent", title)
+        item["description"] = ("新方式で判定を終えた初版のうち、この回数までにテストを通過した割合。"
+                               "修正実験では保存済みの失敗した初版を再利用。Sol の修正は含めない。")
+        items.append(item)
+    for number, title, expr, unit, label, note in [
+        (21, "Bonsai の判定済み初版数", "sum(" + metric("retry_samples") + ")",
+         "short", "件", "累積通過率の分母。旧方式と試行中の初版を除く。"),
+        (22, "Sol への移行率", rate("retry_sol", "retry_failed"), "percent", "移行",
+         "初版のテストに失敗した判定済み候補のうち、Sol に修正を依頼した割合。レビュー後の修正は除く。"),
+        (23, "Bonsai 修正時の回帰率", rate("retry_regressions", "retry_checks"),
+         "percent", "回帰", "前回と失敗項目を比較できた修正のうち、新しい失敗が生じた割合。"),
+        (24, "独立レビュー通過率", rate("review_accepted", "review_decided"),
+         "percent", "通過", "判定が記録された初回の独立レビューのうち、方向が一致し指摘がなかった割合。再レビューと監査を除く。"),
+    ]:
+        item = stat(number, title, expr, unit, label)
+        item["description"] = note + " 分母がない割合は未観測。"
+        items.append(item)
     return {
         "uid": "pi-coding-agent", "title": "Pi Coding Agent", "tags": ["pi", "llm"],
         "schemaVersion": 39, "version": 1, "editable": False, "timezone": "browser",
         "refresh": "1m", "time": {"from": "now-24h", "to": "now"}, "panels": items,
         "templating": {"list": [{
-            "name": "dataset", "label": "集計対象", "type": "custom", "query": "goal,comparison",
+            "name": "dataset", "label": "集計対象", "type": "custom", "query": "goal,comparison,retry",
             "includeAll": True, "multi": True, "allValue": ".*",
             "current": {"text": "All", "value": "$__all"},
-            "options": [{"text": v, "value": v, "selected": False} for v in ("goal", "comparison")],
+            "options": [{"text": v, "value": v, "selected": False} for v in ("goal", "comparison", "retry")],
         }, {
             "name": "rate_jpy", "label": "電力単価（円/kWh）", "type": "textbox",
             "query": "40", "current": {"text": "40", "value": "40"}, "options": [],

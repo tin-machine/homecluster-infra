@@ -96,7 +96,17 @@ class LlmMonitoringTests(unittest.TestCase):
         llm = json.loads(cm["data"][DASHBOARD_FILE])
         self.assertEqual(pi["uid"], "pi-coding-agent")
         self.assertEqual(pi["templating"]["list"][1]["query"], "40")
-        self.assertEqual(len(pi["panels"]), 16)
+        self.assertEqual(len(pi["panels"]), 24)
+        self.assertEqual(pi["templating"]["list"][0]["query"], "goal,comparison,retry")
+        for index, item in enumerate(pi["panels"][16:]):
+            expr = item["targets"][0]["expr"]
+            self.assertIn('dataset=~"$dataset"', expr)
+            if index < 4:
+                self.assertIn(f"hc_pi_goal_retry_passed_{index}", expr)
+                self.assertIn("hc_pi_goal_retry_samples", expr)
+            if index != 4:
+                self.assertIn(" > 0)", expr)
+                self.assertEqual(item["fieldConfig"]["defaults"]["unit"], "percent")
         self.assertEqual(len(llm["panels"]), 18)
         mounted = next(v for v in deploy["spec"]["template"]["spec"]["volumes"]
                        if v["name"] == "dashboards")
