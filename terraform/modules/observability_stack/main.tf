@@ -323,7 +323,7 @@ resource "helm_release" "otel_collector" {
   name             = local.otel_collector_release
   repository       = "https://open-telemetry.github.io/opentelemetry-helm-charts"
   chart            = "opentelemetry-collector"
-  version          = "0.183.2"
+  version          = "0.184.3"
   namespace        = kubernetes_namespace.observability.metadata[0].name
   create_namespace = false
 
