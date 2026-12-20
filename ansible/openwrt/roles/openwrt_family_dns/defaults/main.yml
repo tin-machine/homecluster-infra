@@ -1,6 +1,8 @@
 ---
 openwrt_family_dns_port: 5354
 openwrt_family_dns_lan_ipv6: ""
+# Additional clients share the nightly window and select their own service IDs.
+openwrt_family_dns_service_clients: []
 openwrt_family_dns_school_ips: []
 openwrt_family_dns_block_start_hour: 22
 openwrt_family_dns_scheduled_domains: []
