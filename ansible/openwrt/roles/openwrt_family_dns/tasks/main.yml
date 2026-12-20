@@ -7,7 +7,8 @@
       - openwrt_family_dns_port | int in [53, 5354]
       - openwrt_family_dns_upstream is defined
       - openwrt_family_dns_ad_client_ips | type_debug == 'list'
-      - (openwrt_family_dns_ad_client_ips | intersect(openwrt_family_dns_school_ips) | length) == 0
+      - openwrt_family_dns_service_clients | type_debug == 'list'
+      - not openwrt_family_dns_ad_lan_mac or not openwrt_family_dns_service_clients
       - openwrt_family_dns_ad_lan_mac is string
       - not openwrt_family_dns_ad_lan_mac or openwrt_family_dns_ad_lan_mac is match('^(?:[0-9a-f][02468ace]:)(?:[0-9a-f]{2}:){4}[0-9a-f]{2}\Z')
       - not openwrt_family_dns_ad_lan_mac or (openwrt_family_dns_port | int == 5354 and openwrt_family_dns_lan_ipv6 and not openwrt_family_dns_ad_client_ips and not openwrt_family_dns_school_ips)
@@ -45,10 +46,26 @@
             sys.exit("the auxiliary listener requires both LAN addresses")
         if (upstream.is_loopback and not (sidecar and str(upstream) == "127.0.0.1")) or upstream.is_unspecified or upstream.is_multicast or upstream in local:
             sys.exit("upstream must be a distinct unicast resolver")
+        names = {"school-pc", "ad-filter-client"}
+        for profile in json.loads(sys.argv[7]):
+            if not isinstance(profile, dict) or set(profile) != {"name", "ip", "services"}:
+                sys.exit("service clients require name, ip and services")
+            name = profile["name"]
+            if not isinstance(name, str) or not name.strip() or name in names:
+                sys.exit("service clients require unique, nonempty names")
+            names.add(name)
+            services = profile["services"]
+            if not isinstance(services, list) or not services or not all(isinstance(s, str) and s.strip() for s in services):
+                sys.exit("service clients require a list of service IDs")
+            clients.append(profile["ip"])
+        seen = set()
         for client in clients:
             if not isinstance(client, str):
                 sys.exit("client identifiers must be individual IP addresses")
             address = ipaddress.ip_address(client)
+            if address in seen:
+                sys.exit("each address must belong to exactly one client")
+            seen.add(address)
             if address.is_unspecified or address.is_multicast or address in local or address == upstream:
                 sys.exit("client must be a distinct unicast address")
       - "{{ openwrt_family_dns_upstream }}"
@@ -57,6 +74,7 @@
       - "{{ (openwrt_family_dns_school_ips + openwrt_family_dns_ad_client_ips) | to_json }}"
       - "{{ openwrt_family_dns_port | string }}"
       - "{{ openwrt_family_dns_ad_lan_mac }}"
+      - "{{ openwrt_family_dns_service_clients | to_json }}"
   changed_when: false
   check_mode: false
   no_log: true
