@@ -1,3 +1,7 @@
 ---
+family_dns_hours: >-
+  {{ openwrt_family_dns_daily_policy | family_hours(openwrt_family_dns_block_start_hour) }}
 family_dns_scheduled_domains_enabled: >-
-  {{ openwrt_family_dns_school_ips | length > 0 and openwrt_family_dns_scheduled_domains | length > 0 }}
+  {{ (openwrt_family_dns_school_ips | length > 0 and openwrt_family_dns_scheduled_domains | length > 0)
+     or (openwrt_family_dns_daily_policy | length > 0 and
+         (openwrt_family_dns_school_ips | length > 0 or openwrt_family_dns_service_clients | length > 0)) }}

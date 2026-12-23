@@ -90,6 +90,19 @@ class PolicyTests(unittest.TestCase):
         self.obs.tcp_dns(key, 20, 16, msg[10:], 101, args)
         self.assertEqual([e['name'] for e in self.events], ['test.example.org'])
 
+    def test_multiple_intervals_and_utc_midnight(self):
+        cfg = dict(self.cfg, windows=[[465, 705], [960, 990], [1275, 375]])
+        lines = [s.split(' enforce ')[1] for s in app.rules(cfg).splitlines() if ' enforce ' in s]
+        self.assertEqual(lines, [
+            'meta hour >= "22:45:00" counter drop',
+            'meta hour < "02:45:00" counter drop',
+            'meta hour >= "07:00:00" meta hour < "07:30:00" counter drop',
+            'meta hour >= "12:15:00" meta hour < "21:15:00" counter drop',
+        ])
+        for windows in ([], [[67, 67]], [[0, 1440]]):
+            with self.assertRaises(ValueError):
+                app.rules(dict(self.cfg, windows=windows))
+
     def test_firewall_schedule_and_priority(self):
         rules = app.rules(self.cfg)
         self.assertIn('hour >= "12:00:00" meta hour < "21:00:00"', rules)

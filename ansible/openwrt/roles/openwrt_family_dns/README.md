@@ -6,7 +6,7 @@
 双方向で処理するため、対象経路のフローオフロードを使っていないことを確認する。
 
 - nDPI 5.0 が接続開始時に取得した YouTube 関連ホスト名を端末・接続先 IP・プロトコル・端末側ポートに対応付ける。
-  nftables が通信の続く接続の有効期限を更新する。`openwrt_family_dns_block_start_hour` から翌6時（日本時間）に転送を遮断する。
+  nftables が通信の続く接続の有効期限を更新する。既定では `openwrt_family_dns_block_start_hour` から翌6時（日本時間）に転送を遮断する。
 - ペアが一致した平文 DNS の応答から `googlevideo.com` 配下の A レコードを TTL の範囲（最大1時間）で登録する。
   学習するリゾルバーは管理機の AdGuard Home と、任意の `openwrt_family_video_additional_resolvers`。
   他の名前の応答にも出現したアドレスには IP 単位の遮断を適用しない。判別できた接続のホスト名を優先する。
@@ -31,3 +31,15 @@ tail -n 15 /tmp/family-video/events.jsonl
 実機と同じパッケージでの模擬試験には `tests/test_video_filter.py` を使う。QUIC の試験は管理端末で
 `python3 tests/make_quic_fixture.py`（aioquic）を実行し、出力を試験用コピーの
 `tests/synthetic-quic.json` に保存してから行う。試験は合成パケットをメモリ内で処理する。
+
+## 毎日複数の時間帯を設定する場合
+
+`openwrt_family_dns_daily_policy.windows` に日本時間の `HH:MM-HH:MM` のリストを指定する。
+開始分を含み終了分を含まない。日付をまたぐ区間を1つ含める。
+`services` は各端末で使うサービス ID から DNS サフィックスのリストへの辞書。
+AdGuard Home のサービス一覧を元に用意し、定義の変更時に更新する。
+ワイルドカードは左端ラベルのみ対応する。
+
+AdGuard Home の端末別ルールは夜間に有効で、対象サフィックスを全時間帯で
+ループバック上の dnsdist に転送する。dnsdist での遮断は NXDOMAIN 応答として記録される。
+動画フィルターも使用中なら `family_dns,family_video_filter` の両タグで反映する。

@@ -60,11 +60,30 @@ def nft(batch, check=False):
                    env={**os.environ, 'TZ': 'UTC'})
 
 
+def utc_time(minute):
+    if type(minute) is not int or not 0 <= minute < 1440:
+        raise ValueError('invalid JST minute')
+    hour, minute = divmod((minute - 540) % 1440, 60)
+    return f'{hour:02}:{minute:02}:00'
+
+
 def rules(cfg):
-    # Kernel hour expressions are emitted in UTC; 06:00 JST is 21:00 UTC.
-    first = (cfg['start_hour'] - 9) % 24
-    window = [f'meta hour >= "{first:02}:00:00" meta hour < "21:00:00"'] if first < 21 else [
-        f'meta hour >= "{first:02}:00:00"', 'meta hour < "21:00:00"']
+    # The kernel checks UTC. Split intervals crossing UTC midnight.
+    window = []
+    for start, end in cfg.get('windows', [[cfg['start_hour'] * 60, 360]]):
+        first, last = utc_time(start), utc_time(end)
+        if first == last:
+            raise ValueError('empty daily interval')
+        lower = f'meta hour >= "{first}"'
+        upper = f'meta hour < "{last}"'
+        if first < last:
+            window.append(f'{lower} {upper}')
+        else:
+            window.append(lower)
+            if last != '00:00:00':
+                window.append(upper)
+    if not window:
+        raise ValueError('at least one interval required')
     parts = [f'destroy table {TABLE}', f'add table {TABLE}']
     for name in ('video_ips', 'shared_ips'):
         parts.append(f'add set {TABLE} {name} {{ type ipv4_addr; flags timeout; size 8192; }}')

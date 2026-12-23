@@ -8,3 +8,4 @@ openwrt_family_dns_block_start_hour: 22
 openwrt_family_dns_scheduled_domains: []
 openwrt_family_dns_ad_client_ips: []
 openwrt_family_dns_ad_lan_mac: ""
+openwrt_family_dns_daily_policy: {}

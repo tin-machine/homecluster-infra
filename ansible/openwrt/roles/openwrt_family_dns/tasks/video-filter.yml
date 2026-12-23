@@ -51,6 +51,7 @@
       resolvers: "{{ ([ansible_host] + (openwrt_family_video_additional_resolvers | default([]))) | unique | list }}"
       interface: "{{ openwrt_family_video_interface }}"
       reservation: "{{ openwrt_family_video_reservation }}"
+      windows: "{{ family_dns_hours.windows }}"
       start_hour: "{{ openwrt_family_dns_block_start_hour | int }}"
   register: video_config
 
