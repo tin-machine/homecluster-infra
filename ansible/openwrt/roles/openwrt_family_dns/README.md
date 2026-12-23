@@ -37,6 +37,7 @@ tail -n 15 /tmp/family-video/events.jsonl
 `openwrt_family_dns_daily_policy.windows` に日本時間の `HH:MM-HH:MM` のリストを指定する。
 開始分を含み終了分を含まない。日付をまたぐ区間を1つ含める。
 `services` は各端末で使うサービス ID から DNS サフィックスのリストへの辞書。
+学校用端末は `openwrt_family_dns_school_services` で指定し、既定値は YouTube と TikTok。
 AdGuard Home のサービス一覧を元に用意し、定義の変更時に更新する。
 ワイルドカードは左端ラベルのみ対応する。
 

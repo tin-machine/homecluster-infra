@@ -75,8 +75,8 @@ clients:
 {% if openwrt_family_dns_school_ips %}
     - name: school-pc
       ids: {{ openwrt_family_dns_school_ips | to_json }}
-{{ timed_routes(['youtube', 'tiktok'], openwrt_family_dns_scheduled_domains) -}}
-{{ nightly_block('[youtube, tiktok]') -}}
+{{ timed_routes(openwrt_family_dns_school_services, openwrt_family_dns_scheduled_domains) -}}
+{{ nightly_block(openwrt_family_dns_school_services | to_json) -}}
 {% endif %}
 {% for client in openwrt_family_dns_service_clients %}
     - name: {{ client.name | to_json }}
