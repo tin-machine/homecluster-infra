@@ -46,7 +46,7 @@ def family_hours(policy, default_hour):
                 label, parent = domain.split(".", 1)
                 if "*" in parent or "." not in parent:
                     raise ValueError("expected a wildcard in the leftmost label only")
-                patterns.setdefault(parent, []).append(label.replace("-", "%-").replace("*", ".*"))
+                patterns.setdefault(parent, []).append(label.replace("*", "[^.]*"))
                 domain = parent
             routes.add(domain)
         suffixes[service] = sorted(routes)

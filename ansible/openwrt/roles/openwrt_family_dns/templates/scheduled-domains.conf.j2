@@ -3,18 +3,16 @@ setLocal("127.0.0.1:5533")
 setACL({"127.0.0.1/32"})
 newServer({address={{ openwrt_family_dns_upstream | to_json }}})
 
-local function isBlocked(dq)
-{% if family_dns_hours.patterns %}
-    local name = dq.qname:toString():lower()
+-- A partial wildcard routes the parent zone to this listener. Pass other
+-- labels through unchanged. Use built-in matchers for Lua version portability.
 {% for parent, labels in family_dns_hours.patterns.items() %}
-    if name == "{{ parent }}." or name:sub(-{{ parent | length + 2 }}) == ".{{ parent }}." then
-        local label = name:sub(1, -{{ parent | length + 3 }}):match("([^.]+)$") or ""
-        if not ({% for pattern in labels %}label:match("^{{ pattern }}$"){% if not loop.last %} or {% endif %}{% endfor %}) then
-            return false
-        end
-    end
+addAction(AndRule({
+    QNameSuffixRule("{{ parent }}."),
+    NotRule(RegexRule([[(^|[.])({{ labels | join('|') }})[.]{{ parent | replace('.', '[.]') }}[.]?$]]))
+}), AllowAction())
 {% endfor %}
-{% endif %}
+
+local function isBlocked()
     local now = (math.floor(os.time() / 60) + 540) % 1440
 {% for start, end in family_dns_hours.windows %}
     if now >= {{ start }} {{ 'and' if start < end else 'or' }} now < {{ end }} then return true end
