@@ -369,7 +369,7 @@ resource "helm_release" "journal_agent" {
   name             = "${var.release_prefix}-journal-agent"
   repository       = "https://fluent.github.io/helm-charts"
   chart            = "fluent-bit"
-  version          = "0.58.4"
+  version          = "0.59.0"
   namespace        = kubernetes_namespace.observability.metadata[0].name
   create_namespace = false
 
