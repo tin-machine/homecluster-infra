@@ -58,7 +58,7 @@ clients:
 {% endfor %}
 {% endmacro %}
 {% macro timed_routes(services, extra=[]) %}
-{% set routes = extra | list %}
+{% set routes = (extra | list) + openwrt_family_dns_daily_policy.get('extra_domains', []) %}
 {% if openwrt_family_dns_daily_policy %}
 {% for service in services %}
 {% set _ = routes.extend(family_dns_hours.suffixes[service]) %}

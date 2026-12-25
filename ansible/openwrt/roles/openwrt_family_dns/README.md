@@ -44,3 +44,11 @@ AdGuard Home のサービス一覧を元に用意し、定義の変更時に更�
 AdGuard Home の端末別ルールは夜間に有効で、対象サフィックスを全時間帯で
 ループバック上の dnsdist に転送する。dnsdist での遮断は NXDOMAIN 応答として記録される。
 動画フィルターも使用中なら `family_dns,family_video_filter` の両タグで反映する。
+
+`openwrt_family_dns_daily_policy.extra_domains` に追加の DNS サフィックスを列挙すると、
+学校用端末とサービス指定の各端末に同じ時間帯で適用する。広告専用端末には適用しない。
+`openwrt_family_dns_scheduled_domains` は従来どおり学校用端末だけに適用する。
+
+LAN アドレスの割り当て前に AdGuard Home が再試行を使い切る場合は、
+`openwrt_family_dns_recover_on_lan_up` を有効にする。LAN 接続の7秒後に接続状態を確認し、
+自動起動が有効で停止中の場合だけ再起動する。

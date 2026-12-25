@@ -10,3 +10,4 @@ openwrt_family_dns_ad_client_ips: []
 openwrt_family_dns_ad_lan_mac: ""
 openwrt_family_dns_daily_policy: {}
 openwrt_family_dns_school_services: [youtube, tiktok]
+openwrt_family_dns_recover_on_lan_up: false
