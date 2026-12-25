@@ -65,7 +65,8 @@ def terraform_manifest(*, include_rag: bool = False, folder_uid: str = "",
     manifest = build_manifest(include_rag=include_rag, folder_uid=folder_uid,
                               include_host_monitoring=bool(host_addresses),
                               include_attention=include_attention,
-                              include_llm=bool(llm_address), llm_node_name=llm_node_name)
+                              include_llm=bool(llm_address), llm_node_name=llm_node_name,
+                              include_pi=bool(llm_address and desktop_host_address))
     manifest["items"].extend(prometheus_items)
     if include_prod_host:
         from prod_node_host_monitoring import add_dashboard, exporter

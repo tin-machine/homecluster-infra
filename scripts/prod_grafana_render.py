@@ -170,7 +170,7 @@ def _kernel_build_dashboard() -> dict:
 
 def build_manifest(*, include_rag: bool = False, folder_uid: str = "",
                    include_kernel_build: bool = False,
-                   include_host_monitoring: bool = False,
+                   include_host_monitoring: bool = False, include_pi: bool = False,
                    include_attention: bool = False,
                    include_llm: bool = False, llm_node_name: str = "") -> dict:
     datasource = {
@@ -230,8 +230,10 @@ def build_manifest(*, include_rag: bool = False, folder_uid: str = "",
     if include_kernel_build:
         config["kernel-build-fleet.json"] = _json(_kernel_build_dashboard())
     if include_llm:
-        from prod_llm_dashboard import DASHBOARD_FILE, dashboard as llm_dashboard
-        config[DASHBOARD_FILE] = _json(llm_dashboard(llm_node_name))
+        from prod_llm_dashboard import DASHBOARD_FILE, PI_FILE, dashboard as llm_dashboard, pi_dashboard
+        config[DASHBOARD_FILE] = _json(llm_dashboard(llm_node_name, desktop=include_pi))
+        if include_pi:
+            config[PI_FILE] = _json(pi_dashboard())
     if include_rag:
         from prod_rag_dashboard import dashboard
         config["rag-overview.json"] = _json(dashboard())
@@ -300,6 +302,8 @@ def build_manifest(*, include_rag: bool = False, folder_uid: str = "",
         volumes[2]["configMap"]["items"].append({"key": "kernel-build-fleet.json", "path": "kernel-build-fleet.json"})
     if include_llm:
         volumes[2]["configMap"]["items"].append({"key": DASHBOARD_FILE, "path": DASHBOARD_FILE})
+        if include_pi:
+            volumes[2]["configMap"]["items"].append({"key": PI_FILE, "path": PI_FILE})
     if include_rag:
         container["volumeMounts"].append({
             "name": "rag-dashboards", "mountPath": "/etc/grafana/rag-dashboards", "readOnly": True,
