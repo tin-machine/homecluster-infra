@@ -24,3 +24,11 @@
       tags: [never, bootstrap]
     - role: openwrt_family_dns
       tags: [never, family_dns]
+  tasks:
+    - name: Manage the dedicated scheduled video filter on request
+      ansible.builtin.include_role:
+        name: openwrt_family_dns
+        tasks_from: video-filter.yml
+        apply:
+          tags: [family_video_filter]
+      tags: [never, family_video_filter]

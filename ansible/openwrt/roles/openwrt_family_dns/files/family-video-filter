@@ -1,0 +1,308 @@
+#!/usr/bin/python3
+"""Scheduled IPv4 video filtering on one routed wireless segment."""
+import argparse
+from collections import OrderedDict
+import datetime as dt
+import ipaddress
+import json
+import logging
+from logging.handlers import RotatingFileHandler
+import os
+from pathlib import Path
+import re
+import signal
+import struct
+import subprocess
+import time
+
+from scapy.layers.dns import DNS
+from scapy.utils import RawPcapReader
+from family_video_ndpi import Detector
+
+TABLE = 'inet family_video'
+STATE = Path('/tmp/family-video')
+DOMAINS = ('googlevideo.com', 'youtube.com', 'youtu.be', 'ytimg.com',
+           'youtube-nocookie.com', 'youtubei.googleapis.com', 'youtube.googleapis.com')
+
+
+def video(name):
+    return any(name == domain or name.endswith('.' + domain) for domain in DOMAINS)
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def config(path):
+    cfg = json.loads(Path(path).read_text())
+    addr = ipaddress.IPv4Address(cfg['client'])
+    iface, lease = cfg['interface'], cfg['reservation']
+    if not re.fullmatch(r'[\w.-]{1,15}', iface) or not re.fullmatch(r'\w+', lease):
+        raise ValueError('invalid interface or reservation')
+    if not 6 < cfg['start_hour'] < 24:
+        raise ValueError('invalid JST start hour')
+    cfg['resolvers'] = {str(ipaddress.IPv4Address(a)) for a in cfg['resolvers']}
+    mac = command('uci', 'get', f'dhcp.{lease}.mac').lower()
+    if not re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', mac):
+        raise ValueError('invalid reservation MAC')
+    if command('uci', 'get', f'dhcp.{lease}.ip') != str(addr):
+        raise ValueError('DHCP reservation differs from configured client')
+    route = command('ip', '-4', 'route', 'get', str(addr)).split()
+    if 'via' in route or route[route.index('dev') + 1] != iface:
+        raise ValueError('expected directly connected client on configured interface')
+    cfg['mac'] = mac
+    return cfg
+
+
+def nft(batch, check=False):
+    args = ['nft'] + (['-c'] if check else []) + ['-f', '-']
+    subprocess.run(args, input=batch + '\n', text=True, check=True,
+                   env={**os.environ, 'TZ': 'UTC'})
+
+
+def utc_time(minute):
+    if type(minute) is not int or not 0 <= minute < 1440:
+        raise ValueError('invalid JST minute')
+    hour, minute = divmod((minute - 540) % 1440, 60)
+    return f'{hour:02}:{minute:02}:00'
+
+
+def rules(cfg):
+    # The kernel checks UTC. Split intervals crossing UTC midnight.
+    window = []
+    for start, end in cfg.get('windows', [[cfg['start_hour'] * 60, 360]]):
+        first, last = utc_time(start), utc_time(end)
+        if first == last:
+            raise ValueError('empty daily interval')
+        lower = f'meta hour >= "{first}"'
+        upper = f'meta hour < "{last}"'
+        if first < last:
+            window.append(f'{lower} {upper}')
+        else:
+            window.append(lower)
+            if last != '00:00:00':
+                window.append(upper)
+    if not window:
+        raise ValueError('at least one interval required')
+    parts = [f'destroy table {TABLE}', f'add table {TABLE}']
+    for name in ('video_ips', 'shared_ips'):
+        parts.append(f'add set {TABLE} {name} {{ type ipv4_addr; flags timeout; size 8192; }}')
+    for name in ('video_flows', 'other_flows'):
+        parts.append(f'add set {TABLE} {name} {{ type ipv4_addr . inet_proto . inet_service; '
+                     'flags dynamic,timeout; timeout 3m; size 8192; }')
+    parts += [f'add chain {TABLE} enforce', f'add chain {TABLE} forward '
+              '{ type filter hook forward priority -10; policy accept; }']
+    for period in window:
+        parts.append(f'add rule {TABLE} enforce {period} counter drop')
+    for outbound in (True, False):
+        if outbound:
+            match = f'iifname "{cfg["interface"]}" ether saddr {cfg["mac"]} ip saddr {cfg["client"]}'
+            peer, port, service = 'ip daddr', 'th sport', 'th dport'
+        else:
+            match = f'oifname "{cfg["interface"]}" ip daddr {cfg["client"]}'
+            peer, port, service = 'ip saddr', 'th dport', 'th sport'
+        prefix = f'add rule {TABLE} forward {match} meta l4proto {{ tcp, udp }} {service} 443'
+        key = f'{peer} . meta l4proto . {port}'
+        for family, verdict in [('other_flows', 'return'), ('video_flows', 'jump enforce')]:
+            parts.append(f'{prefix} {key} @{family} update @{family} {{ {key} timeout 3m }} {verdict}')
+        parts.append(f'{prefix} {peer} @video_ips {peer} != @shared_ips counter jump enforce')
+    return '\n'.join(parts)
+
+
+def replace_item(name, value, seconds, opposite=None):
+    lines = [f'destroy element {TABLE} {name} {{ {value} }}']
+    if opposite:
+        lines.append(f'destroy element {TABLE} {opposite} {{ {value} }}')
+    if seconds:
+        lines.append(f'add element {TABLE} {name} {{ {value} timeout {seconds}s }}')
+    nft('\n'.join(lines))
+
+
+def dns_name(value):
+    return value.decode('ascii', 'backslashreplace').lower().rstrip('.')[:253]
+
+
+def dns_addresses(msg, query):
+    aliases = {query}
+    answers = list(msg.an or [])
+    for _ in range(min(12, len(answers))):
+        extra = {dns_name(rr.rdata) for rr in answers if rr.type == 5 and dns_name(rr.rrname) in aliases}
+        if not extra - aliases:
+            break
+        aliases |= extra
+    for rr in answers:
+        if rr.type == 1 and dns_name(rr.rrname) in aliases:
+            addr = ipaddress.IPv4Address(rr.rdata)
+            if addr.is_global:
+                yield str(addr), min(int(rr.ttl), 3600)
+
+
+def log_writer():
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    logger = logging.getLogger('family-video')
+    logger.setLevel(logging.INFO)
+    logger.addHandler(RotatingFileHandler(STATE / 'events.jsonl', maxBytes=1024*1024, backupCount=1))
+    return lambda **record: logger.info(json.dumps(
+        {'time': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'), **record},
+        ensure_ascii=True, separators=(',', ':')))
+
+
+class Observer:
+    def __init__(self, cfg, event):
+        self.cfg, self.event = cfg, event
+        self.detector = Detector()
+        self.queries = OrderedDict()
+        self.streams = OrderedDict()
+
+    def dns(self, payload, outgoing, peer, sport, transport, timestamp):
+        if len(payload) < 12:
+            return
+        msg = DNS(payload)
+        if msg.qdcount != 1 or not msg.qd or msg.opcode != 0:
+            return
+        q = msg.qd[0]
+        name = dns_name(q.qname)
+        if q.qclass != 1 or msg.qr == outgoing:
+            return
+        key = (peer, sport, transport, msg.id, name, q.qtype)
+        data = dict(resolver=peer, transport=transport, name=name, qtype=int(q.qtype))
+        if outgoing:
+            self.queries[key] = timestamp
+            self.queries.move_to_end(key)
+            if len(self.queries) > 2048:
+                self.queries.popitem(last=False)
+            self.event(kind='dns_query', **data)
+            return
+        sent = self.queries.pop(key, None)
+        paired = sent is not None and 0 <= timestamp - sent <= 30
+        addresses = list(dns_addresses(msg, name)) if msg.rcode == 0 and not msg.tc else []
+        learn = paired and peer in self.cfg['resolvers'] and q.qtype in (1, 255)
+        # Restrict address-wide matches to the video delivery suffix. Page and
+        # login hosts may share addresses with unrelated Google services.
+        media = name == 'googlevideo.com' or name.endswith('.googlevideo.com')
+        category = 'video_ips' if media else 'shared_ips'
+        if learn:
+            for addr, ttl in addresses:
+                replace_item(category, addr, ttl)
+        self.event(kind='dns_reply', **data, rcode=int(msg.rcode), ipv4=[a for a, _ in addresses],
+                   ipv6=[str(rr.rdata) for rr in (msg.an or []) if rr.type == 28],
+                   paired=paired, learned=category if learn and addresses else None)
+
+    def tcp_dns(self, key, seq, flags, data, timestamp, args):
+        # DNS over TCP is length-prefixed and may span segments or pipeline messages.
+        if flags & 2:
+            self.streams[key] = (seq + 1, b'', timestamp)
+        state = self.streams.get(key)
+        if state is None or timestamp - state[2] > 60:
+            self.streams.pop(key, None)
+            return
+        expected, pending, _ = state
+        if data:
+            overlap = expected - (seq + int(bool(flags & 2)))
+            if overlap < 0:
+                self.streams.pop(key, None)
+                return
+            fresh = data[overlap:]
+            expected += len(fresh)
+            pending += fresh
+            while len(pending) >= 2:
+                size = int.from_bytes(pending[:2], 'big')
+                if len(pending) < 2 + size:
+                    break
+                self.dns(pending[2:2+size], *args)
+                pending = pending[2+size:]
+        self.streams[key] = (expected, pending, timestamp)
+        self.streams.move_to_end(key)
+        if len(self.streams) > 64:
+            self.streams.popitem(last=False)
+        if flags & 5:
+            self.streams.pop(key, None)
+
+    def packet(self, frame, stamp):
+        if len(frame) < 42 or frame[12:14] != b'\x08\x00':
+            return
+        ip = frame[14:]
+        off = (ip[0] & 15) * 4
+        size = int.from_bytes(ip[2:4], 'big')
+        if ip[0] >> 4 != 4 or off < 20 or size > len(ip) or size < off+8 or int.from_bytes(ip[6:8], 'big') & 0x3fff:
+            return
+        ip = ip[:size]
+        src, dst = str(ipaddress.IPv4Address(ip[12:16])), str(ipaddress.IPv4Address(ip[16:20]))
+        out = src == self.cfg['client']
+        if not out and dst != self.cfg['client']:
+            return
+        mac = frame[6:12] if out else frame[:6]
+        if mac.hex(':') != self.cfg['mac']:
+            return
+        proto = ip[9]
+        if proto not in (6, 17):
+            return
+        a, b = struct.unpack_from('!HH', ip, off)
+        peer, port, service = (dst, a, b) if out else (src, b, a)
+        transport = 'udp' if proto == 17 else 'tcp'
+        if proto == 6 and size < off+20:
+            return
+        header = 8 if proto == 17 else (ip[off+12] >> 4)*4
+        if header < (8 if proto == 17 else 20) or size < off+header:
+            return
+        data = ip[off+header:]
+        if service == 53:
+            args = (out, peer, port, transport, stamp)
+            if proto == 6:
+                self.tcp_dns((out, peer, port), int.from_bytes(ip[off+4:off+8], 'big'), ip[off+13], data, stamp, args)
+            else:
+                self.dns(data, *args)
+        elif service == 443 and out and data:
+            key = (peer, transport, port)
+            begin = (data[0] & 0xc0 == 0xc0) if proto == 17 else data[:2] == b'\x16\x03'
+            host = self.detector.hostname(key, ip, stamp, begin)
+            if host:
+                value = f'{peer} . {transport} . {port}'
+                target, other = ('video_flows', 'other_flows') if video(host) else ('other_flows', 'video_flows')
+                replace_item(target, value, 180, opposite=other)
+                if video(host):
+                    self.event(kind='video_connection', name=host, peer=peer, transport=transport)
+
+
+def run(cfg):
+    os.umask(0o077)
+    event = log_writer()
+    observer = Observer(cfg, event)
+    client = cfg['client']
+    filt = (f'ip and host {client} and (port 53 or (src host {client} and '
+            '((udp dst port 443 and udp[8] & 0xc0 = 0xc0) or '
+            '(tcp dst port 443 and ip[2:2] > ((ip[0] & 15) << 2) + ((tcp[12] & 0xf0) >> 2)))))')
+    with subprocess.Popen(['tcpdump','-p','-U','-n','-i',cfg['interface'],'-s','65535','-w','-',filt],
+                          stdout=subprocess.PIPE) as cap:
+        def stop(*_):
+            cap.terminate()
+            raise SystemExit(0)
+        signal.signal(signal.SIGTERM, stop)
+        try:
+            reader = RawPcapReader(cap.stdout)
+            if reader.linktype != 1:
+                raise ValueError('expected Ethernet capture')
+            nft(rules(cfg))
+            event(kind='started', client=client, interface=cfg['interface'])
+            for frame, meta in reader:
+                try:
+                    observer.packet(frame, meta.sec + meta.usec / 1_000_000)
+                except (ValueError, IndexError, struct.error, AttributeError):
+                    continue  # Malformed or truncated packet.
+            raise RuntimeError('capture ended')
+        finally:
+            cap.terminate()
+            nft(f'destroy table {TABLE}')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--check', action='store_true')
+    parser.add_argument('config')
+    args = parser.parse_args()
+    settings = config(args.config)
+    if args.check:
+        Detector()
+        nft(rules(settings), check=True)
+    else:
+        run(settings)

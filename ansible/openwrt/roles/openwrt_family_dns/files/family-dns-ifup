@@ -1,0 +1,13 @@
+#!/bin/sh
+# Sourced by hotplug-call. Keep the event loop free while procd settles.
+if [ "$ACTION" = ifup ] && [ "$INTERFACE" = lan ]; then
+    (
+        sleep 7
+        [ "$(ubus call network.interface.lan status | jsonfilter -e '@.up')" = true ] || exit 0
+        svc=/etc/init.d/adguardhome
+        "$svc" enabled || exit 0
+        "$svc" running && exit 0
+        logger -t family-dns 'LAN is up, recovering stopped resolver'
+        "$svc" restart
+    ) </dev/null >/dev/null 2>&1 &
+fi

@@ -54,24 +54,34 @@ clients:
         schedule:
           time_zone: Asia/Tokyo
 {% for day in ['mon','tue','wed','thu','fri','sat','sun'] %}
-          {{ day }}: {start: 6h, end: {{ openwrt_family_dns_block_start_hour }}h}
+          {{ day }}: {start: {{ family_dns_hours.pause }}, end: {{ family_dns_hours.resume }}}
 {% endfor %}
+{% endmacro %}
+{% macro timed_routes(services, extra=[]) %}
+{% set routes = (extra | list) + openwrt_family_dns_daily_policy.get('extra_domains', []) %}
+{% if openwrt_family_dns_daily_policy %}
+{% for service in services %}
+{% set _ = routes.extend(family_dns_hours.suffixes[service]) %}
+{% endfor %}
+{% endif %}
+{% if routes %}
+      upstreams:
+        - {{ openwrt_family_dns_upstream | to_json }}
+        - '[/lan/]127.0.0.1:{{ 54 if openwrt_family_dns_port | int == 53 else 53 }}'
+        - '[/{{ routes | unique | join("/") }}/]127.0.0.1:5533'
+      upstreams_cache_enabled: false
+{% endif %}
 {% endmacro %}
 {% if openwrt_family_dns_school_ips %}
     - name: school-pc
       ids: {{ openwrt_family_dns_school_ips | to_json }}
-{% if openwrt_family_dns_scheduled_domains %}
-      upstreams:
-        - {{ openwrt_family_dns_upstream | to_json }}
-        - '[/lan/]127.0.0.1:{{ 54 if openwrt_family_dns_port | int == 53 else 53 }}'
-        - '[/{{ openwrt_family_dns_scheduled_domains | join("/") }}/]127.0.0.1:5533'
-      upstreams_cache_enabled: false
-{% endif %}
-{{ nightly_block('[youtube, tiktok]') -}}
+{{ timed_routes(openwrt_family_dns_school_services, openwrt_family_dns_scheduled_domains) -}}
+{{ nightly_block(openwrt_family_dns_school_services | to_json) -}}
 {% endif %}
 {% for client in openwrt_family_dns_service_clients %}
     - name: {{ client.name | to_json }}
       ids: {{ [client.ip] | to_json }}
+{{ timed_routes(client.services) -}}
 {{ nightly_block(client.services | to_json) -}}
 {% endfor %}
 {% if openwrt_family_dns_ad_client_ips %}

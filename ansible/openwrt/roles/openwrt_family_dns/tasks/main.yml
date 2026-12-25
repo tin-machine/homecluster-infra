@@ -14,7 +14,12 @@
       - not openwrt_family_dns_ad_lan_mac or (openwrt_family_dns_port | int == 5354 and openwrt_family_dns_lan_ipv6 and not openwrt_family_dns_ad_client_ips and not openwrt_family_dns_school_ips)
       - openwrt_family_dns_admin_hash is match('^\$2[aby]\$[0-9]{2}\$.{53}$')
       - openwrt_family_dns_school_ips | type_debug == 'list'
+      - openwrt_family_dns_school_services | type_debug == 'list'
+      - openwrt_family_dns_school_services | length > 0
+      - openwrt_family_dns_school_services | reject('match', '^[a-z0-9_-]+$') | list | length == 0
       - openwrt_family_dns_scheduled_domains | type_debug == 'list'
+      - openwrt_family_dns_daily_policy.get('extra_domains', []) | type_debug == 'list'
+      - openwrt_family_dns_recover_on_lan_up is boolean
       - openwrt_family_dns_block_start_hour is integer
       - 6 < openwrt_family_dns_block_start_hour < 24
     quiet: true
@@ -27,7 +32,7 @@
       - item | length <= 253
       - item is match('^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}\Z')
     quiet: true
-  loop: "{{ openwrt_family_dns_scheduled_domains }}"
+  loop: "{{ openwrt_family_dns_scheduled_domains + openwrt_family_dns_daily_policy.get('extra_domains', []) }}"
 
 - name: Require a distinct upstream IP and individual client addresses
   ansible.builtin.command:
@@ -201,3 +206,17 @@
     src: family-dns-report
     dest: /usr/bin/family-dns-report
     mode: '0700'
+
+- name: Recover an enabled resolver if startup exhausted retries before LAN got its address
+  ansible.builtin.copy:
+    src: family-dns-ifup
+    dest: /etc/hotplug.d/iface/95-family-dns
+    mode: '0644'
+    validate: /bin/sh -n %s
+  when: openwrt_family_dns_recover_on_lan_up
+
+- name: Remove the optional resolver recovery hook when disabled
+  ansible.builtin.file:
+    path: /etc/hotplug.d/iface/95-family-dns
+    state: absent
+  when: not openwrt_family_dns_recover_on_lan_up
