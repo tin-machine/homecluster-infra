@@ -184,7 +184,7 @@ resource "helm_release" "mimir" {
   name             = local.mimir_release
   repository       = "https://grafana.github.io/helm-charts"
   chart            = "mimir-distributed"
-  version          = "6.2.2"
+  version          = "6.2.3"
   namespace        = kubernetes_namespace.observability.metadata[0].name
   create_namespace = false
   timeout          = 900
