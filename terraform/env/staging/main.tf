@@ -81,7 +81,7 @@ resource "helm_release" "tailscale_operator" {
   name             = "tailscale-operator"
   repository       = "https://pkgs.tailscale.com/helmcharts"
   chart            = "tailscale-operator"
-  version          = "1.106.4"
+  version          = "1.106.5"
   namespace        = "tailscale"
   create_namespace = true
   wait             = true
