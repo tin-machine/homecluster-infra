@@ -51,6 +51,17 @@
     - openwrt_gentoo_ansible_pull_enabled | bool
   tags: [pxe, pxe_ansible_pull]
 
+- name: 固定した staging の Ansible 依存成果物を候補 rootfs に同梱
+  ansible.builtin.include_tasks:
+    file: offline_dependencies.yml
+    apply:
+      tags: [pxe, pxe_ansible_pull]
+  when:
+    - openwrt_gentoo_enabled | bool
+    - openwrt_gentoo_ansible_pull_enabled | bool
+    - openwrt_gentoo_ansible_pull_source_mode == 'pinned'
+  tags: [pxe, pxe_ansible_pull]
+
 - name: ansible-pull repo URL を検証
   ansible.builtin.assert:
     that:

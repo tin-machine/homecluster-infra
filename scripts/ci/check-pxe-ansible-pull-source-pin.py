@@ -128,6 +128,10 @@ case "$MUTATE_TRACKED" in
 esac
 """,
             )
+            offline = executable(
+                "offline",
+                f'#!/usr/bin/python3\nimport os, sys\nif sys.argv[1] == "install": os.execl("{galaxy}", "galaxy")\n',
+            )
             pull = executable(
                 "pull",
                 """#!/usr/bin/python3
@@ -201,7 +205,8 @@ raise SystemExit(int(os.environ['ANSIBLE_RC']))
                 ("/etc/ansible-pull", str(root / "etc/ansible-pull")),
                 ("/run/", str(state) + "/"),
                 ("/proc/sys/kernel/random/boot_id", str(root / "boot-id")),
-                ("/usr/bin/ansible-galaxy", galaxy),
+                ("${DEST}/ansible/openwrt/roles/openwrt_gentoo_rootfs/files/pxe_offline.py", offline),
+                ("/usr/bin/ansible-galaxy", "/bin/false" if mode == "pinned" else galaxy),
                 ("/usr/bin/ansible-pull", pull),
                 ("/usr/bin/ansible-playbook", playbook),
                 ("/usr/local/libexec/pxe-source-pin.py", str(bins / "source-pin")),

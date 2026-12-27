@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "artifacts": [
+    {
+      "kind": "roles",
+      "name": "xanmanning.k3s",
+      "version": "v3.6.2",
+      "repository": "PyratLabs/ansible-role-k3s",
+      "commit": "6d84a3783cf3c21751bdc6e2cfbe9729b5e50e6d",
+      "file": "xanmanning.k3s-v3.6.2.tar.gz",
+      "sha256": "90f80cdf6fa34cf2ef1ad1f7fc754e0edeb6979bd1e87f4aed6834a7b60fe42c"
+    },
+    {
+      "kind": "collections",
+      "name": "community.general",
+      "version": "14.1.0",
+      "repository": "ansible-collections/community.general",
+      "commit": "cc761228a823927e5e9e85a6d8b0683aa0269ddd",
+      "file": "community.general-14.1.0.tar.gz",
+      "sha256": "4b76df766e5c73287335b7d67388210b77fc20a2d429b19c4c89d0996fce95c4"
+    },
+    {
+      "kind": "collections",
+      "name": "ansible.posix",
+      "version": "2.2.2",
+      "repository": "ansible-collections/ansible.posix",
+      "commit": "e98d9a0756458be1ac710988498000973889075c",
+      "file": "ansible.posix-2.2.2.tar.gz",
+      "sha256": "7920f95501b37399b9be9215651e6128363d89498ceed4b7fb518fe918489513"
+    },
+    {
+      "kind": "collections",
+      "name": "ansible.utils",
+      "version": "6.1.1",
+      "repository": "ansible-collections/ansible.utils",
+      "commit": "1f3e1bdfe2ba8904d397222dd6f90911d6f2402b",
+      "file": "ansible.utils-6.1.1.tar.gz",
+      "sha256": "c14dbc3ac07ace3fe5044954df5b08400d04ca533508022fbe0a35ccb096774b"
+    },
+    {
+      "kind": "transitive",
+      "name": "community.library_inventory_filtering_v1",
+      "version": "1.1.5",
+      "repository": "ansible-collections/community.library_inventory_filtering",
+      "commit": "5f70dd8678885157cb186e8b64382a30cab3e12f",
+      "file": "community.library_inventory_filtering_v1-1.1.5.tar.gz",
+      "sha256": "1984b5acfb925523db925c98e4e98a3260f6c81cb8cfa71b1e82b28c12c21548"
+    }
+  ],
+  "requirements_sha256": "ee4010f736c3b5f75166422572a309d73d6e728d7c8e701772b3b76aa4370a71",
+  "builder": "ansible-galaxy [core 2.20.1]"
+}

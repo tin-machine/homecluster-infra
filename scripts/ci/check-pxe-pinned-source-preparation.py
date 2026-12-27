@@ -49,7 +49,10 @@ class PinnedPreparationTests(unittest.TestCase):
         self.collection_manifest.write_text(json.dumps({"collection_info": {"version": "13.5.0"}}))
         (self.root / "state").mkdir()
         self.env = os.environ.copy()
+        helper = self.root / "offline.py"
+        helper.write_text("import sys\nassert sys.argv[1] == 'check'\n")
         self.env.update(
+            OFFLINE_HELPER=str(helper),
             HOME=str(self.root / "home"),
             DEST=str(self.checkout),
             ARM64_PLAYBOOK_DIR=str(self.arm64),
