@@ -16,6 +16,11 @@
           - cache
           - "{{ playbook_dir }}/../../arm64"
       delegate_to: localhost
+      connection: local
+      vars:
+        ansible_connection: local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+        ansible_remote_tmp: ~/.ansible/tmp
       become: false
       changed_when: false
       check_mode: false

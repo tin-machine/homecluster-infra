@@ -2,11 +2,16 @@
 """Offline dependency checks use synthetic bytes, no external Galaxy or credentials."""
 import hashlib
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 FILES = ROOT / "ansible/openwrt/roles/openwrt_gentoo_rootfs/files"
@@ -26,6 +31,50 @@ class OfflineTests(unittest.TestCase):
             f = self.base / item["file"]
             f.write_text(item["name"])
             item["sha256"] = hashlib.sha256(f.read_bytes()).hexdigest()
+
+    @unittest.skipUnless(shutil.which("ansible-playbook"), "requires ansible-core")
+    def test_cache_commands_stay_local_with_openwrt_ssh_defaults(self):
+        """Run both actual cache commands with a synthetic inventory and no usable SSH."""
+        openwrt = ROOT / "ansible/openwrt"
+        source = openwrt / "playbooks/pxe-release-bundle-staging-with-common-kernel.yml"
+        preflight = yaml.safe_load(source.read_text())[0]
+        role = FILES.parent
+        copy_task = yaml.safe_load((role / "tasks/offline_dependencies.yml").read_text())[0]
+        playbooks = self.base / "ansible/openwrt/playbooks"
+        playbooks.mkdir(parents=True)
+        fixture = playbooks.parent / "roles" / role.name
+        (fixture / "tasks").mkdir(parents=True)
+        (fixture / "files").mkdir()
+        (fixture / "tasks/main.yml").write_text(yaml.safe_dump([copy_task]))
+        shutil.copy(FILES / "pxe_offline.py", fixture / "files")
+        play = self.base / "ansible/arm64"
+        play.mkdir()
+        shutil.copy(self.play / "requirements.yml", play)
+        lock = json.loads(self.lock.read_text())
+        lock["artifacts"] = self.entries
+        manifest = fixture / "files" / self.lock.name
+        manifest.write_text(json.dumps(lock))
+        cache = self.base / ".local/share/pxe-ansible" / offline.digest(manifest)
+        cache.mkdir(parents=True)
+        for item in self.entries:
+            shutil.copy(self.base / item["file"], cache)
+        (playbooks.parent / "group_vars").mkdir()
+        shutil.copy(openwrt / "group_vars/openwrt.yml", playbooks.parent / "group_vars")
+        inventory = self.base / "inventory.ini"
+        inventory.write_text("[openwrt]\nfixture-router ansible_connection=ssh ansible_user=root\n")
+        env = dict(os.environ, HOME=str(self.base), ANSIBLE_ROLES_PATH=str(fixture.parent),
+                   ANSIBLE_SSH_EXECUTABLE="/bin/false", ANSIBLE_CONFIG=str(openwrt / "ansible.cfg"))
+        for phase, task in (("preflight", preflight["tasks"][0]),
+                            ("rootfs", {"ansible.builtin.include_role": {"name": role.name}})):
+            with self.subTest(phase=phase):
+                check = playbooks / "check.yml"
+                check.write_text(yaml.safe_dump([{**preflight, "tasks": [task]}]))
+                result = subprocess.run(["ansible-playbook", "-i", inventory, check],
+                                        cwd=playbooks.parent, env=env, capture_output=True,
+                                        text=True, timeout=45)
+                self.assertEqual(result.returncode, 0, result.stdout[-1200:] + result.stderr[-300:])
+                self.assertIn("fixture-router -> localhost", result.stdout)
+                self.assertIn("changed=0", result.stdout)
 
     def test_verify_all_before_install(self):
         offline.verify(self.entries, self.base)
