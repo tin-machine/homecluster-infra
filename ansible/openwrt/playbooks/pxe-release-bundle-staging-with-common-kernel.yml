@@ -8,6 +8,19 @@
   vars:
     pxe_release_bundle_stage: stg
   tasks:
+    - name: カーネルのビルド前に固定版の Ansible 依存成果物を検証
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/../roles/openwrt_gentoo_rootfs/files/pxe_offline.py"
+          - cache
+          - "{{ playbook_dir }}/../../arm64"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      check_mode: false
+      tags: [always]
+
     - name: Pi5 common-kernel target stage dateを検証
       ansible.builtin.assert:
         that:

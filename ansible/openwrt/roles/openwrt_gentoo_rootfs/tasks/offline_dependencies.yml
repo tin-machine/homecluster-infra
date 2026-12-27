@@ -1,0 +1,49 @@
+---
+- name: 管理端末で固定版と保管済み成果物を検証
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ role_path }}/files/pxe_offline.py"
+      - cache
+      - "{{ role_path }}/../../../arm64"
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  changed_when: false
+  register: pxe_offline_cache
+
+- name: 依存成果物の配置先を準備
+  ansible.builtin.file:
+    path: "{{ item }}/usr/local/share/pxe-ansible"
+    state: directory
+    mode: '0755'
+    owner: root
+    group: root
+  loop: "{{ openwrt_gentoo_ansible_pull_rootfs_dirs }}"
+
+- name: 検証したファイルだけを各 rootfs に配置
+  ansible.builtin.copy:
+    src: "{{ (pxe_offline_cache.stdout | from_json).path }}/{{ item.1.file }}"
+    dest: "{{ item.0 }}/usr/local/share/pxe-ansible/{{ item.1.file }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: "{{ openwrt_gentoo_ansible_pull_rootfs_dirs | product((pxe_offline_cache.stdout | from_json).artifacts) | list }}"
+  loop_control:
+    label: "{{ item.0 }}/{{ item.1.file }}"
+
+- name: 各候補上で同梱済みの全成果物を再照合
+  ansible.builtin.stat:
+    path: "{{ item.0 }}/usr/local/share/pxe-ansible/{{ item.1.file }}"
+    checksum_algorithm: sha256
+    get_mime: false
+    get_attributes: false
+    follow: false
+  register: pxe_offline_copy
+  failed_when: >-
+    not (pxe_offline_copy.stat.isreg | default(false)) or
+    pxe_offline_copy.stat.checksum | default('') != item.1.sha256
+  loop: "{{ openwrt_gentoo_ansible_pull_rootfs_dirs | product((pxe_offline_cache.stdout | from_json).artifacts) | list }}"
+  loop_control:
+    label: "{{ item.0 }}/{{ item.1.file }}"
+  when: not ansible_check_mode

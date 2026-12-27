@@ -373,7 +373,8 @@ pinned_prepare_is_current() {
   [ "$(cat "${marker}")" = "${pin_revision} ${pin_build_id} ${pin_digest} ${prepare_boot_id} ${DEST} ${requirements_sha}" ] || return 1
   [ "$(git -C "${DEST}" rev-parse --verify 'HEAD^{commit}' 2>/dev/null)" = "${pin_revision}" ] || return 1
   pinned_source_tree_is_clean || return 1
-  pinned_galaxy_install_is_current
+  pinned_galaxy_install_is_current || return 1
+  python3 "${OFFLINE_HELPER}" check "${ARM64_PLAYBOOK_DIR}"
 }
 
 record_pinned_prepare() {
@@ -586,6 +587,7 @@ phase_begin source_git
 mkdir -p "${DEST}"
 if [ "${SOURCE_MODE}" = pinned ]; then
   DEST="$(cd "${DEST}" && pwd -P)"
+  OFFLINE_HELPER="${DEST}/ansible/openwrt/roles/openwrt_gentoo_rootfs/files/pxe_offline.py"
   ARM64_PLAYBOOK_DIR="${DEST}/ansible/arm64"
   requirements_sha="$(sha256sum "${ARM64_PLAYBOOK_DIR}/requirements.yml" 2>/dev/null | awk '{print $1}')"
   prepare_boot_id="$(read_boot_id)"
@@ -635,15 +637,18 @@ GALAXY_ROLE_HOME="/run/homecluster-ansible-galaxy-role"
 install -d -m 0700 "${GALAXY_ROLE_HOME}"
 phase_begin source_galaxy
 if [ "${SOURCE_MODE}" != pinned ] || ! pinned_prepare_is_current; then
-  CURRENT_STEP="ansible_galaxy_roles"
-  HOME="${GALAXY_ROLE_HOME}" /usr/bin/ansible-galaxy install -r "${ARM64_PLAYBOOK_DIR}/requirements.yml" -p "${ARM64_PLAYBOOK_DIR}/roles"
-  CURRENT_STEP="ansible_galaxy_collections"
-  /usr/bin/ansible-galaxy collection install -r "${ARM64_PLAYBOOK_DIR}/requirements.yml"
   if [ "${SOURCE_MODE}" = pinned ]; then
+    CURRENT_STEP="offline_ansible_dependencies"
+    python3 "${OFFLINE_HELPER}" install "${ARM64_PLAYBOOK_DIR}" /usr/local/share/pxe-ansible
     CURRENT_STEP="verify_galaxy_install"
     pinned_galaxy_install_is_current
     pinned_source_tree_is_clean
     record_pinned_prepare
+  else
+    CURRENT_STEP="ansible_galaxy_roles"
+    HOME="${GALAXY_ROLE_HOME}" /usr/bin/ansible-galaxy install -r "${ARM64_PLAYBOOK_DIR}/requirements.yml" -p "${ARM64_PLAYBOOK_DIR}/roles"
+    CURRENT_STEP="ansible_galaxy_collections"
+    /usr/bin/ansible-galaxy collection install -r "${ARM64_PLAYBOOK_DIR}/requirements.yml"
   fi
 fi
 phase_end 0
