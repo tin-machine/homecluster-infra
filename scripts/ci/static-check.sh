@@ -385,6 +385,8 @@ if command -v python3 >/dev/null 2>&1; then
   fi
   python3 -B scripts/ci/test_rpi5_kernel_build_cleanup.py
   python3 scripts/ci/check-openwrt-srv-ext4-preflight.py
+  python3 -B -m unittest discover -s clusters/homelab/apps/staging/incident-trial
+  python3 -B -m unittest discover -s scripts -p test_prod_nas_collector.py
   python3 -B terraform/env/staging/security_lab/test_runtime.py
   python3 -B terraform/env/staging/security_lab/test_retention.py
   python3 -B scripts/ci/test_security_lab_transfer.py

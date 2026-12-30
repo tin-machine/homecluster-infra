@@ -1,0 +1,89 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: incident-trial
+spec:
+  storageClassName: local-path
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: incident-trial
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: incident-trial}
+  template:
+    metadata:
+      labels: {app: incident-trial}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        tin-machine.io/k3s-workload: "true"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: receiver
+          image: python:3.12-alpine@sha256:e6dae589c1c05976188fd3bd019afd091445fc533ed2ea29001beddc7368a9c8
+          command: [python3, -B, /app/receiver.py]
+          env:
+            - name: LOCAL_CHAT_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: incident-trial-site
+                  key: local-chat-url
+                  optional: true
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            timeoutSeconds: 3
+          resources:
+            requests: {cpu: 10m, memory: 20Mi}
+            limits: {cpu: 100m, memory: 48Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: db, mountPath: /var/lib/incident}
+      volumes:
+        - name: code
+          configMap: {name: incident-trial-code}
+        - name: db
+          persistentVolumeClaim: {claimName: incident-trial}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: incident-trial
+spec:
+  selector: {app: incident-trial}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: incident-trial
+spec:
+  podSelector:
+    matchLabels: {app: incident-trial}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/instance: stg-grafana}
+      ports: [{protocol: TCP, port: 8080}]
+  egress: []
