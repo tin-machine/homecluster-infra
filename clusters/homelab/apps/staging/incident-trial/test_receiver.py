@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from receiver import RULE, draft, initialize, receive
+from receiver import RULE, draft, generate_next, initialize, receive
 
 
 def alert(day, state):
@@ -50,6 +50,17 @@ class ReceiverTest(unittest.TestCase):
         wrong["labels"]["environment"] = "prod"
         self.assertEqual(self.send(wrong), 0)
         self.assertEqual(self.actions(), [])
+
+    def test_pending_draft_survives_restart_and_duplicate(self):
+        payload = {"alerts": [alert(1, "firing")]}
+        with patch("receiver.urlopen", side_effect=AssertionError("blocking inference")):
+            self.assertEqual(receive(self.path, payload, "http://local.invalid"), 1)
+        initialize(self.path)
+        with patch("receiver.draft", return_value=({"issue": "収集失敗", "slack": "収集失敗"}, "local-llm")) as mock:
+            self.assertTrue(generate_next(self.path, "http://local.invalid"))
+            self.assertEqual(receive(self.path, payload), 0)
+            self.assertFalse(generate_next(self.path, "http://local.invalid"))
+            self.assertEqual(mock.call_count, 1)
 
     def test_offline_fallback(self):
         with patch("receiver.urlopen", side_effect=TimeoutError):

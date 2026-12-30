@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import sqlite3
 import sys
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 
@@ -61,7 +63,7 @@ def draft(state, endpoint):
     try:
         req = Request(endpoint, data=json.dumps(request).encode(),
                       headers={"Content-Type": "application/json"})
-        with urlopen(req, timeout=20) as response:
+        with urlopen(req, timeout=75) as response:
             body = json.loads(response.read(32768))
         fields = json.loads(body["choices"][0]["message"]["content"])
         if set(fields) != set(fallback) or not all(isinstance(v, str) and 0 < len(v.strip()) <= 240
@@ -112,11 +114,36 @@ def receive(path, payload, endpoint=None):
                                  (KEY, start, state)).lastrowid
                 # A resolution can arrive before the initial firing. Keep a tombstone.
                 action = "record-resolution" if state == "resolved" else "create"
-            fields, writer = draft(state, endpoint)
+            fields, writer = draft(state, None)
+            if endpoint:
+                writer = "pending"
             db.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?,?)",
                        (ref, start, state, observed, action, fields["issue"], fields["slack"], writer))
             inserted += 1
     return inserted
+
+
+def generate_next(path, endpoint):
+    # Only one worker runs in this single-replica Deployment. No database lock
+    # is held during inference, and pending drafts survive a process restart.
+    with sqlite3.connect(path) as db:
+        row = db.execute("SELECT rowid,state FROM events WHERE writer='pending' ORDER BY rowid LIMIT 1").fetchone()
+        if row is None:
+            return False
+        fields, writer = draft(row[1], endpoint)
+        db.execute("UPDATE events SET issue=?,slack=?,writer=? WHERE rowid=? AND writer='pending'",
+                   (fields["issue"], fields["slack"], writer, row[0]))
+    return True
+
+
+def generate_drafts():
+    while True:
+        try:
+            if generate_next(DB, os.getenv("LOCAL_CHAT_URL")):
+                continue
+        except sqlite3.Error:
+            logging.exception("Unable to update draft")
+        time.sleep(2)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -153,4 +180,5 @@ if __name__ == "__main__":
             print(json.dumps(db.execute("SELECT action,writer,count(*) FROM events GROUP BY action,writer").fetchall()))
     else:
         initialize(DB)
+        threading.Thread(target=generate_drafts, daemon=True).start()
         ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
