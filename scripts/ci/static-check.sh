@@ -390,6 +390,7 @@ if command -v python3 >/dev/null 2>&1; then
   python3 -B scripts/ci/test_security_lab_transfer.py
   python3 -B scripts/ci/test_security_capture_trigger.py
   python3 -B ansible/openwrt/roles/openwrt_security_capture/tests/test_trigger.py
+  python3 -B -m unittest discover -s ansible/openwrt/roles/openwrt_router_telemetry/tests
   python3 scripts/github-actions-runner-acceptance.py --self-test
   python3 scripts/ci/check-github-actions-arc-observability.py
   python3 scripts/ansible/convert_openwrt_package_task.py --self-test

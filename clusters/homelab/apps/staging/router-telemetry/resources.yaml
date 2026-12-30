@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: router-telemetry}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: router-telemetry}
+  template:
+    metadata:
+      labels: {app: router-telemetry}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: syslog
+          image: grafana/alloy:v1.21.3
+          args: [run, /etc/router/config.alloy, --storage.path=/tmp/alloy, --server.http.listen-addr=0.0.0.0:12345]
+          envFrom:
+            - configMapRef: {name: router-telemetry-site}
+          ports:
+            - {name: syslog, containerPort: 6514}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: 12345}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 160Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/router, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: router-telemetry-config}
+        - name: tmp
+          emptyDir: {sizeLimit: 16Mi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: router-telemetry}
+spec:
+  selector: {app: router-telemetry}
+  ports: [{name: syslog, port: 6514, targetPort: syslog}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: router-telemetry}
+spec:
+  podSelector: {matchLabels: {app: router-telemetry}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: router-telemetry-test}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: tailscale}}
+          podSelector:
+            matchLabels:
+              tailscale.com/managed: "true"
+              tailscale.com/parent-resource: router-telemetry
+              tailscale.com/parent-resource-ns: observability-stg
+              tailscale.com/parent-resource-type: svc
+      ports: [{protocol: TCP, port: 6514}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/component: gateway, app.kubernetes.io/instance: stg-loki}
+      ports: [{protocol: TCP, port: 8080}]

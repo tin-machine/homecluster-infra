@@ -1,0 +1,31 @@
+loki.source.syslog "router" {
+  listener {
+    address = "0.0.0.0:6514"
+    protocol = "tcp"
+    syslog_format = "rfc5424"
+    max_message_length = 512
+    labels = {
+      environment = "staging",
+      service_name = "router-health",
+      site = sys.env("ROUTER_SITE"),
+      device = sys.env("ROUTER_DEVICE"),
+    }
+  }
+  forward_to = [loki.process.router.receiver]
+}
+loki.process "router" {
+  stage.match {
+    selector = "{service_name=\"router-health\"} !~ \"^(heartbeat|link-up|link-down|service-failure)$\""
+    action = "drop"
+    drop_counter_reason = "unexpected_router_message"
+  }
+  forward_to = [loki.write.staging.receiver]
+}
+loki.write "staging" {
+  endpoint {
+    url = "http://loki-gateway.observability-stg.svc.cluster.local/loki/api/v1/push"
+    min_backoff_period = "500ms"
+    max_backoff_period = "5s"
+    max_backoff_retries = 3
+  }
+}
