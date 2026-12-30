@@ -12,6 +12,13 @@ class CollectorTests(unittest.TestCase):
         for s in ['', 'proc4 2 0 -1', 'proc4 2 0 1.1', 'proc4 2 0 1\nproc4 2 0 2', 'proc4 3 0 1', 'proc4 2 0 1 extra', 'proc4 2 0 １２', 'x'*65537]:
             with self.subTest(s=s[:50]), self.assertRaises(ValueError):parse_nfsd(s)
 
+    def test_disabled_versions_allow_absent_counters(self):
+        self.assertEqual(parse_nfsd('+2 +3 -4 -4.1\nproc3 1 42'), 0)
+        self.assertEqual(parse_nfsd('+2 +3 +4 +4.1\nproc4 2 0 50'), 50)
+        for response in ('proc3 1 42', '+3 +4', '+3 -4 +4.1', '+3 -4 error', '-4 +4'):
+            with self.subTest(response=response), self.assertRaises(ValueError):
+                parse_nfsd(response)
+
     def test_failure_retention_reset_recovery_and_no_scrape_polling(self):
         runner=Mock(side_effect=[SimpleNamespace(stdout='proc4 2 0 100'), subprocess.TimeoutExpired('ssh',20), SimpleNamespace(stdout='proc4 2 0 0')])
         c=Collector('192.0.2.10',runner=runner,clock=lambda:123,monotonic=lambda:5)
@@ -25,7 +32,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_ssh_boundary(self):
         args=ssh_args('192.0.2.10')
-        self.assertEqual(args[-2:],['admin@192.0.2.10','cat /proc/net/rpc/nfsd'])
+        self.assertEqual(args[-2:],['admin@192.0.2.10','cat /proc/fs/nfsd/versions && cat /proc/net/rpc/nfsd'])
         self.assertIn('StrictHostKeyChecking=yes',args);self.assertIn('IdentityAgent=none',args)
         for host in ['8.8.8.8','127.0.0.1','169.254.1.1','239.1.1.1','0.0.0.0','240.0.0.1','192.0.2.10;id']:
             with self.assertRaises(ValueError):ssh_args(host)

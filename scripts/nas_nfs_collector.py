@@ -1,6 +1,7 @@
 """Bounded read-only SSH collector for NAS NFSv4 requests."""
 import argparse
 import ipaddress
+import re
 import signal
 import subprocess
 import threading
@@ -13,7 +14,18 @@ POLL_INTERVAL = 300
 def parse_nfsd(text):
     if not isinstance(text, str) or len(text) > 65536:
         raise ValueError('invalid statistics')
-    rows = [line.split() for line in text.splitlines() if line.split()[:1] == ['proc4']]
+    lines = text.splitlines()
+    # A restricted SSH key can still return only the legacy nfsd counters.
+    # Only an explicit, well-formed kernel versions line can explain missing proc4.
+    versions = lines[0].split() if lines and lines[0].startswith(('+', '-')) else []
+    if versions:
+        if any(not re.fullmatch(r'[+-][0-9]+(?:\.[0-9]+)?', v) for v in versions):
+            raise ValueError('invalid protocol versions')
+        if len({v[1:] for v in versions}) != len(versions):
+            raise ValueError('duplicate protocol version')
+        if '-4' in versions and not any(v.startswith('+4.') for v in versions):
+            return 0
+    rows = [line.split() for line in lines if line.split()[:1] == ['proc4']]
     if len(rows) != 1:
         raise ValueError('missing or duplicate proc4')
     row = rows[0]
@@ -31,7 +43,7 @@ def ssh_args(host):
                    'ConnectTimeout=10', 'ConnectionAttempts=1', 'UserKnownHostsFile=/etc/nas-ssh/known_hosts',
                    'GlobalKnownHostsFile=/dev/null']:
         args += ['-o', option]
-    return args + ['-i', '/etc/nas-ssh/id_rsa', 'admin@' + host, 'cat /proc/net/rpc/nfsd']
+    return args + ['-i', '/etc/nas-ssh/id_rsa', 'admin@' + host, 'cat /proc/fs/nfsd/versions && cat /proc/net/rpc/nfsd']
 
 
 class Collector:
