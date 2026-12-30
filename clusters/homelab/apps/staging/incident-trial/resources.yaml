@@ -24,8 +24,13 @@ spec:
       labels: {app: incident-trial}
     spec:
       automountServiceAccountToken: false
-      nodeSelector:
-        tin-machine.io/k3s-workload: "true"
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

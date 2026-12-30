@@ -51,14 +51,17 @@ def draft(state, endpoint):
         return fallback, "template"
     facts = {"対象": TARGET, "観測": STATE_TEXT[state]}
     request = {"messages": [
-        {"role": "system", "content": "運用通知を日本語で作成。JSON object の issue と slack を各1文で返す。入力にある事実だけを述べ、原因、URL、メンションを追加しない。"},
+        {"role": "system", "content": "短い日本語で要約。JSON の issue と slack は各20字程度。例：{\"issue\":\"収集の再開を確認。\",\"slack\":\"収集再開\"}。入力の観測事実に従う。"},
         {"role": "user", "content": json.dumps(facts, ensure_ascii=False)}],
-        "temperature": 0, "max_tokens": 200, "stream": False,
-        "response_format": {"type": "json_object"}}
+        "temperature": 0, "max_tokens": 100, "stream": False,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "response_format": {"type": "json_schema", "json_schema": {"name": "drafts", "schema": {
+            "type": "object", "properties": {key: {"type": "string"} for key in fallback},
+            "required": list(fallback), "additionalProperties": False}}}}
     try:
         req = Request(endpoint, data=json.dumps(request).encode(),
                       headers={"Content-Type": "application/json"})
-        with urlopen(req, timeout=12) as response:
+        with urlopen(req, timeout=20) as response:
             body = json.loads(response.read(32768))
         fields = json.loads(body["choices"][0]["message"]["content"])
         if set(fields) != set(fallback) or not all(isinstance(v, str) and 0 < len(v.strip()) <= 240
