@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 from pathlib import Path
 import sqlite3
 import sys
@@ -13,7 +14,25 @@ from urllib.request import Request, urlopen
 
 UTC = dt.timezone.utc
 RULE = "TelemetryScrapeUnavailable"
-KEY = "staging/observability/telemetry/scrape"
+LEGACY_KEY = "staging/observability/telemetry/scrape"
+
+
+def target_binding(raw):
+    if raw is None:
+        return LEGACY_KEY, ""
+    row = json.loads(raw)
+    fields = ("site", "environment", "subject", "signal")
+    if not all(isinstance(row.get(k), str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", row[k]) for k in fields):
+        raise ValueError("invalid catalog subject")
+    if (row["environment"], row["subject"], row["signal"], row.get("uptime")) != ("staging", "telemetry", "scrape", "always"):
+        raise ValueError("unexpected trial subject")
+    host = row.get("inventory_host")
+    if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", host):
+        raise ValueError("invalid catalog host")
+    return "/".join(row[k] for k in fields), host
+
+
+KEY, DEVICE = target_binding(os.getenv("INCIDENT_TARGET_JSON"))
 TARGET = "stg のテレメトリ収集"
 STATE_TEXT = {"firing": "取得失敗", "resolved": "取得再開"}
 DB = os.environ.get("INCIDENT_DB", "/var/lib/incident/trial.db")
@@ -86,6 +105,12 @@ def initialize(path):
               issue TEXT NOT NULL, slack TEXT NOT NULL, writer TEXT NOT NULL,
               UNIQUE(incident_id, episode, state));
         """)
+        if "device" not in {r[1] for r in db.execute("PRAGMA table_info(events)")}:
+            db.execute("ALTER TABLE events ADD COLUMN device TEXT NOT NULL DEFAULT ''")
+        if KEY != LEGACY_KEY:
+            db.execute("UPDATE incidents SET key=? WHERE key=?", (KEY, LEGACY_KEY))
+        elif db.execute("SELECT 1 FROM incidents WHERE key != ?", (LEGACY_KEY,)).fetchone():
+            raise ValueError("restore the inventory binding before starting this receiver")
 
 
 def receive(path, payload, endpoint=None):
@@ -117,8 +142,8 @@ def receive(path, payload, endpoint=None):
             fields, writer = draft(state, None)
             if endpoint:
                 writer = "pending"
-            db.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?,?)",
-                       (ref, start, state, observed, action, fields["issue"], fields["slack"], writer))
+            db.execute("INSERT INTO events(incident_id,episode,state,observed_at,action,issue,slack,writer,device) VALUES(?,?,?,?,?,?,?,?,?)",
+                       (ref, start, state, observed, action, fields["issue"], fields["slack"], writer, DEVICE))
             inserted += 1
     return inserted
 

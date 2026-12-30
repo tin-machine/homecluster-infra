@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from receiver import RULE, draft, generate_next, initialize, receive
+from receiver import RULE, draft, generate_next, initialize, receive, target_binding
 
 
 def alert(day, state):
@@ -61,6 +61,15 @@ class ReceiverTest(unittest.TestCase):
             self.assertEqual(receive(self.path, payload), 0)
             self.assertFalse(generate_next(self.path, "http://local.invalid"))
             self.assertEqual(mock.call_count, 1)
+
+    def test_hardware_replacement_preserves_logical_key(self):
+        import json
+        row = dict(site="demo", environment="staging", subject="telemetry", signal="scrape", uptime="always")
+        key, host = target_binding(json.dumps({**row, "inventory_host": "old"}))
+        self.assertEqual((key, host), ("demo/staging/telemetry/scrape", "old"))
+        self.assertEqual(target_binding(json.dumps({**row, "inventory_host": "new"})), (key, "new"))
+        with self.assertRaises(ValueError):
+            target_binding(json.dumps({**row, "inventory_host": "new", "environment": "prod"}))
 
     def test_offline_fallback(self):
         with patch("receiver.urlopen", side_effect=TimeoutError):
