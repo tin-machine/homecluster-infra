@@ -24,3 +24,5 @@
       tags: [never, bootstrap]
     - role: openwrt_family_dns
       tags: [never, family_dns]
+    - role: openwrt_router_telemetry
+      tags: [never, router_telemetry]

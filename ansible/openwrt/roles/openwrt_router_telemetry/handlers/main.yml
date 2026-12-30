@@ -1,0 +1,5 @@
+---
+- name: Restart router telemetry
+  ansible.builtin.service:
+    name: router-telemetry
+    state: restarted
