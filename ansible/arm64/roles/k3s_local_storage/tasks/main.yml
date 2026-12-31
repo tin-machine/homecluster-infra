@@ -15,6 +15,21 @@
     fail_msg: "k3s_local_storage_device / mountpoint / filesystem_type / mount_options を定義してください"
   when: k3s_local_storage_enabled | bool
 
+- name: USB swap の対象とデータ保持条件を確認
+  ansible.builtin.assert:
+    that:
+      - k3s_local_storage_device is match('^/dev/disk/by-id/usb-[^/ ]+-part[1-9][0-9]*$')
+      - k3s_local_storage_filesystem_type == 'ext4'
+      - not (k3s_local_storage_allow_format | bool)
+      - not (k3s_local_storage_force_format | bool)
+      - not (k3s_local_storage_ephemeral_agent_data | bool)
+      - k3s_local_storage_usb_swap_size_mib | int > 0
+      - k3s_local_storage_usb_data_size_mib | int > 0
+    fail_msg: USB swap には by-id のデータ領域を指定し、既存 filesystem を消去する設定を無効にしてください
+  when:
+    - k3s_local_storage_enabled | bool
+    - k3s_local_storage_usb_swap_enabled | bool
+
 - name: node password の保存先を毎回 format しないことを検証
   ansible.builtin.assert:
     that:
@@ -68,6 +83,20 @@
   when:
     - k3s_local_storage_enabled | bool
     - k3s_local_storage_filesystem_type == 'f2fs'
+
+- name: 登録した空の USB-SSD に初回だけデータパーティションを準備
+  become: true
+  ansible.builtin.script:
+    cmd: >-
+      usb_ssd_swap.py {{ k3s_local_storage_device | quote }} --prepare
+      --size-mib {{ (k3s_local_storage_usb_data_size_mib | int) + (k3s_local_storage_usb_swap_size_mib | int) }}
+    executable: /usr/bin/python3
+  register: k3s_local_storage_usb_prepare_result
+  changed_when: (k3s_local_storage_usb_prepare_result.stdout | trim) == 'initialized'
+  when:
+    - k3s_local_storage_enabled | bool
+    - k3s_local_storage_usb_swap_enabled | bool
+    - not ansible_check_mode
 
 - name: local storage device が block device として存在するか確認
   become: true
@@ -411,6 +440,20 @@
   when:
     - k3s_local_storage_enabled | bool
     - k3s_local_storage_scrub_containerd_on_boot | bool
+
+- name: 登録 USB-SSD の既存 swap を使い、なければ専用ファイルを初期化
+  become: true
+  ansible.builtin.script:
+    cmd: >-
+      usb_ssd_swap.py {{ k3s_local_storage_device | quote }}
+      --size-mib {{ k3s_local_storage_usb_swap_size_mib | int }}
+    executable: /usr/bin/python3
+  register: k3s_local_storage_usb_swap_result
+  changed_when: (k3s_local_storage_usb_swap_result.stdout | trim) in ['create', 'activate']
+  when:
+    - k3s_local_storage_enabled | bool
+    - k3s_local_storage_usb_swap_enabled | bool
+    - not ansible_check_mode
 
 - name: k3s containerd runtime/cache を scrub
   become: true

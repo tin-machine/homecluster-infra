@@ -27,3 +27,7 @@ k3s_local_storage_server_ca_hash_state_path: "{{ k3s_local_storage_state_dir }}/
 k3s_local_storage_cluster_token_path: /etc/rancher/k3s/cluster-token
 # PXE root overlay では local password が毎回消える。server datastore が永続化された構成では SSD 側を復元する。
 k3s_local_storage_reset_identity_when_local_password_missing: false
+# Existing ext4 partitions retain their size. Fresh media reserves space for data and swap.
+k3s_local_storage_usb_swap_enabled: false
+k3s_local_storage_usb_swap_size_mib: 2048
+k3s_local_storage_usb_data_size_mib: 10240

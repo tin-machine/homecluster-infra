@@ -73,6 +73,7 @@ _TERRAFORM_STG_GROUP_VAR_KEYS = (
 )
 
 _K3S_LOCAL_STORAGE_BOOL_KEYS = (
+    "k3s_local_storage_usb_swap_enabled",
     "k3s_local_storage_enabled",
     "k3s_local_storage_allow_format",
     "k3s_local_storage_force_format",
@@ -86,6 +87,8 @@ _K3S_LOCAL_STORAGE_BOOL_KEYS = (
 )
 
 _K3S_LOCAL_STORAGE_VALUE_KEYS = (
+    "k3s_local_storage_usb_swap_size_mib",
+    "k3s_local_storage_usb_data_size_mib",
     "k3s_local_storage_device",
     "k3s_local_storage_mountpoint",
     "k3s_local_storage_filesystem_type",
@@ -344,6 +347,7 @@ def _build_k3s_local_storage_vars(
     default_ephemeral_agent_data: bool,
     default_node_password_sync_enabled: bool | None = None,
 ) -> dict[str, Any]:
+    usb_swap = _as_bool(hv.get("k3s_local_storage_usb_swap_enabled", False))
     result: dict[str, Any] = {
         "k3s_local_storage_enabled": _as_bool(
             _first_present(hv.get("k3s_local_storage_enabled"), False)
@@ -351,12 +355,12 @@ def _build_k3s_local_storage_vars(
         "k3s_local_storage_mountpoint": "/var/lib/rancher/k3s",
         "k3s_local_storage_filesystem_type": "ext4",
         "k3s_local_storage_mount_options": "defaults,noatime,lazytime,nodiscard,errors=remount-ro",
-        "k3s_local_storage_allow_format": True,
+        "k3s_local_storage_allow_format": not usb_swap,
         "k3s_local_storage_force_format": False,
         "k3s_local_storage_ephemeral_agent_data": _as_bool(
             _first_present(
                 hv.get("k3s_local_storage_ephemeral_agent_data"),
-                default_ephemeral_agent_data,
+                default_ephemeral_agent_data and not usb_swap,
             )
         ),
     }

@@ -384,6 +384,8 @@ if command -v python3 >/dev/null 2>&1; then
     echo "Ansible Python API unavailable; CI runs PXE producer-consumer contracts in a pinned environment"
   fi
   python3 -B scripts/ci/test_rpi5_kernel_build_cleanup.py
+  python3 -B scripts/ansible/test_usb_ssd_swap.py
+  python3 -B scripts/ansible/test_wifi_usb_storage.py
   python3 -B scripts/ansible/test_sd_wifi_image.py
   python3 scripts/ci/check-openwrt-srv-ext4-preflight.py
   python3 -B -m unittest discover -s clusters/homelab/apps/staging/incident-trial

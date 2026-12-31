@@ -1,0 +1,21 @@
+---
+# Invoked from a pinned local ansible-pull checkout in the read-only Wi-Fi image.
+- name: Wi-Fi 起動の stg agent にデータ用 USB-SSD と swap を用意する
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 起動 SD を除外してデータ領域を準備する
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - "{{ playbook_dir }}/../roles/k3s_local_storage/files/wifi_usb_storage.py"
+      register: wifi_storage
+      changed_when: >-
+        (wifi_storage.stdout | from_json).data == 'initialized' or
+        (wifi_storage.stdout | from_json).swap != 'active'
+    - name: ディスクの選択と swap の結果を当該起動に記録する
+      ansible.builtin.copy:
+        content: "{{ wifi_storage.stdout }}\n"
+        dest: /run/homecluster-wifi-storage.json
+        mode: "0600"

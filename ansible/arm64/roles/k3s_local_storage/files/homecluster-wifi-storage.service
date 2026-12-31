@@ -1,0 +1,15 @@
+[Unit]
+Description=Prepare staging Wi-Fi agent USB storage from the pinned release
+After=network.target systemd-udev-trigger.service
+Before=k3s.service
+ConditionPathExists=/etc/sd-netboot-role
+
+[Service]
+Type=oneshot
+Environment=LC_ALL=C.UTF-8
+ExecStart=/usr/local/sbin/wifi-usb-storage-pull
+RemainAfterExit=yes
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target
