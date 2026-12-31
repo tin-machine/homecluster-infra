@@ -1,44 +1,43 @@
 ---
-
-- name: /run のリサイズを実施するか判定
-  ansible.builtin.set_fact:
-    run_tmpfs_resize_do: "{{ run_tmpfs_resize_enabled | bool and (ansible_memtotal_mb | int) >= (run_tmpfs_min_mem_mb | int) }}"
-
-- name: run.mount drop-in を配置
-  when: run_tmpfs_resize_do | bool
+- name: 起動時と稼働中に /run の下限を適用
+  when: run_tmpfs_resize_enabled | bool
   become: true
+  vars:
+    run_tmpfs_target_mb: >-
+      {{ [run_tmpfs_floor_mb | int,
+          (run_tmpfs_size_mb | int) if (ansible_memtotal_mb | int >= run_tmpfs_min_mem_mb | int) else 0] | max }}
+    run_tmpfs_old_override: "/etc/systemd/system/{{ run_tmpfs_mount_unit }}.d/override.conf"
   block:
-    - name: run.mount の drop-in ディレクトリを作成
+    - name: 共通の起動 unit をインストール
+      ansible.builtin.import_tasks: install_floor.yml
+
+    - name: 旧ロールの run.mount 上書きを確認
+      ansible.builtin.stat:
+        path: "{{ run_tmpfs_old_override }}"
+      register: run_tmpfs_old_file
+
+    - name: 旧設定の内容を照合
+      ansible.builtin.slurp:
+        src: "{{ run_tmpfs_old_override }}"
+      register: run_tmpfs_old_config
+      when: run_tmpfs_old_file.stat.isreg | default(false)
+
+    - name: 旧ロールが生成した固定サイズ指定を削除
       ansible.builtin.file:
-        path: "/etc/systemd/system/{{ run_tmpfs_mount_unit }}.d"
-        state: directory
-        owner: root
-        group: root
-        mode: '0755'
+        path: "{{ run_tmpfs_old_override }}"
+        state: absent
+      when:
+        - run_tmpfs_old_config.content is defined
+        - (run_tmpfs_old_config.content | b64decode) is match('^\[Mount\]\nOptions=mode=755,size=[0-9]+M\n?\Z')
 
-    - name: run.mount のサイズ指定 drop-in を配置
-      ansible.builtin.copy:
-        dest: "/etc/systemd/system/{{ run_tmpfs_mount_unit }}.d/override.conf"
-        owner: root
-        group: root
-        mode: '0644'
-        content: |
-          [Mount]
-          Options=mode=755,size={{ run_tmpfs_size_mb }}M
-
-    - name: systemd をリロード
-      ansible.builtin.systemd:
+    - name: 共通の起動設定を読み込む
+      ansible.builtin.systemd_service:
         daemon_reload: true
 
-    - name: /run を即時リサイズ
-      ansible.builtin.command: "mount -o remount,size={{ run_tmpfs_size_mb }}M /run"
-      register: remount_run
-      changed_when: "'busy' not in (remount_run.stderr | default(''))"
-      failed_when: false
-
-- name: メモリ不足のためスキップを通知
-  when:
-    - not run_tmpfs_resize_do | bool
-    - run_tmpfs_resize_enabled | bool
-  ansible.builtin.debug:
-    msg: "skip run tmpfs resize: mem={{ ansible_memtotal_mb }}MB < min={{ run_tmpfs_min_mem_mb }}MB"
+    - name: 稼働中の /run にも下限を適用
+      ansible.builtin.command:
+        argv:
+          - /usr/local/sbin/homecluster-run-tmpfs-floor
+          - "{{ run_tmpfs_target_mb }}"
+      register: run_tmpfs_apply
+      changed_when: run_tmpfs_apply.stdout == 'resized'

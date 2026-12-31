@@ -1,4 +1,20 @@
 ---
+- name: Ansible を起動する rootfs に共通の /run 最低容量設定を配置
+  ansible.builtin.include_role:
+    name: "{{ role_path }}/../../../arm64/roles/common/run_tmpfs_resize"
+    tasks_from: install_floor
+    apply:
+      tags: [pxe, pxe_ansible_pull, lower_runtime_base, run_tmpfs_floor]
+  vars:
+    run_tmpfs_install_root: "{{ run_tmpfs_rootfs }}"
+  loop: "{{ openwrt_gentoo_ansible_pull_rootfs_dirs | default([openwrt_gentoo_rootfs_dir]) }}"
+  loop_control:
+    loop_var: run_tmpfs_rootfs
+  when:
+    - openwrt_gentoo_enabled | bool
+    - run_tmpfs_resize_enabled | default(true) | bool
+  tags: [pxe, pxe_ansible_pull, lower_runtime_base, run_tmpfs_floor]
+
 - name: Reject host enrollment credentials before writing PXE variables
   ansible.builtin.assert:
     that:

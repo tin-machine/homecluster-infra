@@ -1,0 +1,27 @@
+---
+- name: /run 容量設定の配置先を作成
+  ansible.builtin.file:
+    path: "{{ run_tmpfs_install_root | default('') }}{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - /usr/local/sbin
+    - /etc/systemd/system/sysinit.target.wants
+
+- name: /run の下限を適用するヘルパーを配置
+  ansible.builtin.copy:
+    src: homecluster-run-tmpfs-floor
+    dest: "{{ run_tmpfs_install_root | default('') }}/usr/local/sbin/homecluster-run-tmpfs-floor"
+    mode: '0755'
+
+- name: /run の下限を適用する起動 unit を配置
+  ansible.builtin.template:
+    src: homecluster-run-tmpfs-floor.service.j2
+    dest: "{{ run_tmpfs_install_root | default('') }}/etc/systemd/system/homecluster-run-tmpfs-floor.service"
+    mode: '0644'
+
+- name: sysinit 時に /run の容量を確認する
+  ansible.builtin.file:
+    src: ../homecluster-run-tmpfs-floor.service
+    dest: "{{ run_tmpfs_install_root | default('') }}/etc/systemd/system/sysinit.target.wants/homecluster-run-tmpfs-floor.service"
+    state: link
