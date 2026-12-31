@@ -32,6 +32,15 @@ class SelectDisk(unittest.TestCase):
             with self.subTest(devices=devices), self.assertRaises(ValueError):
                 wifi.select_disk(devices, "sd-id", "/dev/sda1")
 
+    def test_optional_cache_requires_verified_boot_and_excludes_iscsi(self):
+        lun = disk("/dev/sdc", "iscsi", "agent-lun")
+        self.assertIsNone(wifi.select_disk([self.boot, lun], "sd-id", "/dev/sda1", optional=True))
+        with self.assertRaises(ValueError):
+            wifi.select_disk([lun], "sd-id", "/dev/sda1", optional=True)
+        with self.assertRaises(ValueError):
+            wifi.select_disk(self.disks + [disk("/dev/sdd", "usb", "other")],
+                             "sd-id", "/dev/sda1", optional=True)
+
     def test_duplicate_or_mismatched_boot_identity(self):
         with self.assertRaises(ValueError):
             wifi.select_disk(self.disks, "sd-id", "/dev/sdb1")
