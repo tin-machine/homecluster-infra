@@ -36,13 +36,15 @@ def check_role():
     return ids[0].lower(), str(Path(fat[0]).resolve(strict=True))
 
 
-def select_disk(disks, boot_id, boot_partition):
+def select_disk(disks, boot_id, boot_partition, *, optional=False):
     boot = [(d, p) for d in disks for p in d.get("children", [])
             if (p.get("partuuid") or "").lower() == boot_id]
     if len(boot) != 1 or boot[0][1]["name"] != boot_partition:
         raise ValueError("ambiguous SD boot medium")
     candidates = [d for d in disks if d["type"] == "disk" and d["tran"] == "usb"
                   and d["name"] != boot[0][0]["name"]]
+    if optional and not candidates:
+        return None
     if len(candidates) != 1:
         raise ValueError(f"expected one USB data disk, found {len(candidates)}")
     disk = candidates[0]
@@ -52,14 +54,18 @@ def select_disk(disks, boot_id, boot_partition):
         if part["type"] != "part" or part["ro"] or part.get("children"):
             raise ValueError("USB disk has read-only or dependent block devices")
         unexpected = set(filter(None, part["mountpoints"])) - {str(swap.DATA), "[SWAP]"}
+        cache = Path("/var/lib/rancher/k3s/agent/containerd")
+        usb_cache = swap.DATA / "agent/containerd"
+        if swap.DATA != Path("/var/lib/rancher/k3s") and str(cache) in unexpected and usb_cache.exists() and usb_cache.samefile(cache):
+            unexpected.remove(str(cache))
         if unexpected:
             raise ValueError("USB contains a filesystem mounted elsewhere")
     return disk
 
 
-def read_disk(boot):
+def read_disk(boot, *, optional=False):
     data = json.loads(swap.output("lsblk", "-bJpo", COLUMNS))
-    return select_disk(data["blockdevices"], *boot)
+    return select_disk(data["blockdevices"], *boot, optional=optional)
 
 
 def by_id(device, partition=False):
@@ -157,6 +163,12 @@ if __name__ == "__main__":
     try:
         with open("/run/k3s-usb-ssd-prepare.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            print(json.dumps(reconcile()))
+            profile = Path("/etc/homecluster/wifi-iscsi.json")
+            if profile.is_file():
+                from wifi_hybrid_storage import prepare
+                result = prepare(json.loads(profile.read_text()))
+            else:
+                result = reconcile()
+            print(json.dumps(result))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"Wi-Fi USB data disk: {error}") from error
