@@ -109,9 +109,22 @@ def test_k3s_stg_storage_vars() -> None:
         },
     }
 
+    hostvars["usb-agent"] = {
+        "k3s_local_storage_enabled": True,
+        "k3s_local_storage_device": "/dev/disk/by-id/usb-Example_Disk-part1",
+        "k3s_local_storage_usb_swap_enabled": True,
+        "k3s_local_storage_usb_swap_size_mib": 512,
+        "k3s_local_storage_usb_data_size_mib": 10240,
+        "openwrt_pxe_client": {
+            "enabled": True, "router": "router1",
+            "roles": ["k3s_stg_storage", "k3s_stg_agent"],
+            "overlay": {"id": "usb-agent"},
+        },
+    }
+
     result = module.build_openwrt_pxe_client_catalog(
         hostvars,
-        {"all": ["server1", "agent1", "host2", "gpu1"]},
+        {"all": list(hostvars)},
         "router1",
         None,
         None,
@@ -130,6 +143,14 @@ def test_k3s_stg_storage_vars() -> None:
         (item["overlay_id"], item["role"]): item["vars"]
         for item in result["ansible_pull_client_vars"]
     }
+    for role in ("k3s_stg_storage", "k3s_stg_agent"):
+        usb = client_vars["usb-agent", role]
+        assert usb["k3s_local_storage_usb_swap_enabled"] is True
+        assert usb["k3s_local_storage_usb_swap_size_mib"] == 512
+        assert usb["k3s_local_storage_usb_data_size_mib"] == 10240
+        assert usb["k3s_local_storage_allow_format"] is False
+        assert usb["k3s_local_storage_ephemeral_agent_data"] is False
+
     server = client_vars[("k3s_stg_server", "k3s_stg_server")]
     agent = client_vars[("k3s_stg_agent1", "k3s_stg_agent")]
 

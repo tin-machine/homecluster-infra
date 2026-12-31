@@ -340,7 +340,13 @@
     - name: k3s_local_storage のマウント状態を確認
       block:
         - name: findmnt を実行
-          ansible.builtin.command: findmnt --target /var/lib/rancher/k3s
+          ansible.builtin.command:
+            argv:
+              - findmnt
+              - --mountpoint
+              - /var/lib/rancher/k3s
+              - --source
+              - "{{ k3s_local_storage_device }}"
           changed_when: false
           failed_when: false
           register: findmnt_result
