@@ -97,7 +97,6 @@ brcmfmac でファームウェアの supplicant を無効にする指定。WPA2-
 `phy_country`、ドライバーの `psk_handshake_offload_advertised` も記録する。
 共通規制ドメインだけを返す機器では `phy_country` は省略される。
 
-
 FATの`diagnostics/boot-status.txt`と`boot-events.jsonl`へ、boot ID、段階、固定reason、
 Wi-Fi MACを保存する。前回bootも含め128 KiB未満へ制限し、SSID/password/PSKは含めない。
 MACを事前取得できない場合も同じSDで確認・登録できる。
