@@ -112,6 +112,40 @@ setup_pi4_bootfs() {
     return 1
   fi
 
+  # The SD-assisted initramfs has already mounted and validated its own FAT.
+  # A failed SD identity check must never fall through to the TFTP path.
+  partuuid="$(cmdline_arg sd_netboot.partuuid || true)"
+  if [ -n "$partuuid" ]; then
+    bootfs_dir=/run/sd-netboot-boot
+    expected="$(readlink -e "/dev/disk/by-partuuid/$partuuid")" || return 1
+    [ -b "$expected" ] || return 1
+    [ "$(findmnt -nr -M "$bootfs_dir" -o FSTYPE)" = vfat ] || return 1
+    source="$(findmnt -nr -M "$bootfs_dir" -o SOURCE)" || return 1
+    [ "$(readlink -e "$source")" = "$expected" ] || return 1
+    case ",$(findmnt -nr -M "$bootfs_dir" -o OPTIONS)," in
+      *,rw,*) ;;
+      *) return 1 ;;
+    esac
+    [ -f "$bootfs_dir/start4.elf" ] && [ -f "$bootfs_dir/config.txt" ] || return 1
+    python3 - "$bootfs_dir/boot-manifest.json" "$partuuid" <<'PYBOOT' || return 1
+import json
+import re
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    manifest = json.load(stream)
+valid = (
+    re.fullmatch(r"[0-9a-f]{8}-01", sys.argv[2])
+    and manifest.get("model") == "pi4"
+    and manifest.get("partuuid") == sys.argv[2]
+)
+sys.exit(0 if valid else 1)
+PYBOOT
+    export BOOTFS="$bootfs_dir"
+    log "bootfs: verified SD-assisted Pi4 boot partition"
+    return 0
+  fi
+
   if [ -z "$RPI_EEPROM_BOOTFS_SERVER" ]; then
     log "bootfs: missing RPI_EEPROM_BOOTFS_SERVER"
     return 1
@@ -166,6 +200,28 @@ setup_pi4_bootfs() {
   export BOOTFS="$bootfs_dir"
   log "bootfs: using BOOTFS=$BOOTFS"
   return 0
+}
+
+# rpi-eeprom-config --apply selects the newest release unless given an image.
+installed_pi4_eeprom_image() {
+  latest="$(rpi-eeprom-update -l)" || return 1
+  python3 - "$latest" /proc/device-tree/chosen/bootloader/build-timestamp <<'PYCURRENT'
+from pathlib import Path
+import sys
+
+latest, timestamp = map(Path, sys.argv[1:])
+raw = timestamp.read_bytes()
+if not latest.is_file() or len(raw) != 4 or int.from_bytes(raw, "big") == 0:
+    sys.exit("Cannot identify the running Pi 4 EEPROM release")
+marker = b"\x00BUILD_TIMESTAMP=%d\x00" % int.from_bytes(raw, "big")
+matches = [
+    image for image in latest.parent.glob("pieeprom-????-??-??.bin")
+    if image.stat().st_size == 524288 and marker in image.read_bytes()
+]
+if len(matches) != 1:
+    sys.exit("Expected one Pi 4 firmware image matching the running EEPROM")
+print(matches[0])
+PYCURRENT
 }
 
 log "model=$model"
@@ -246,16 +302,22 @@ if [ "$RPI_EEPROM_MANAGE_CONFIG" = "1" ]; then
 
   if ! cmp -s "$current_config" "$desired_config"; then
     if is_pi4 && [ "$bootfs_ready" != "1" ]; then
-      log "apply-config: skipped because Pi4 requires writable TFTP BOOTFS"
+      log "apply-config: skipped because Pi4 requires a verified writable BOOTFS"
       exit 0
     fi
-    rpi-eeprom-config --apply "$desired_config" 2>&1 | while IFS= read -r line; do log "apply-config: $line"; done
+    if [ "${BOOTFS:-}" = /run/sd-netboot-boot ] && [ "$RPI_EEPROM_APPLY_LATEST_UPDATE" != "1" ]; then
+      image="$(installed_pi4_eeprom_image)" || exit 1
+      log "apply-config: staging settings with the running Pi 4 firmware release"
+      RPI_EEPROM_USE_FLASHROM=0 ENABLE_VL805_UPDATES=0 rpi-eeprom-config --apply "$desired_config" "$image"
+    else
+      rpi-eeprom-config --apply "$desired_config" 2>&1 | while IFS= read -r line; do log "apply-config: $line"; done
+    fi
   else
     log "apply-config: unchanged"
   fi
 fi
 
-if [ "$RPI_EEPROM_APPLY_LATEST_UPDATE" = "1" ]; then
+if [ "$RPI_EEPROM_APPLY_LATEST_UPDATE" = "1" ] && [ "$bootfs_ready" = "1" ]; then
   log "apply: rpi-eeprom-update -a"
   rpi-eeprom-update -a 2>&1 | while IFS= read -r line; do log "apply-update: $line"; done
 fi
