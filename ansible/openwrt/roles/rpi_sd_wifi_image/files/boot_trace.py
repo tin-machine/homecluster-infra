@@ -43,6 +43,25 @@ def control_event(data):
     return fields
 
 
+def regulatory_countries(output, phy_index):
+    """Return only the global domain and the domain for the boot interface."""
+    scope = None
+    countries = {}
+    for line in output.splitlines():
+        line = line.strip()
+        if line == 'global':
+            scope = 'global_country'
+        elif line.startswith('phy#'):
+            match = re.fullmatch(r'phy#(\d+)(?:\s+.*)?', line)
+            scope = 'phy_country' if match and match[1] == phy_index else None
+        elif scope:
+            match = re.fullmatch(r'country ([A-Z]{2}|[0-9]{2}):.*', line)
+            if match:
+                countries[scope] = match[1]
+                scope = None
+    return countries
+
+
 class BootTrace:
     def __init__(self, directory, image_id, boot_id):
         self.path = Path(directory) / 'boot-trace.json'

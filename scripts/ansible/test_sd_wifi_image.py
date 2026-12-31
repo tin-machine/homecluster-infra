@@ -199,6 +199,28 @@ class BootContracts(unittest.TestCase):
                 thread.join(3)
             self.assertEqual(observed, [(b'STATUS', state)])
 
+    def test_only_requested_radio_and_global_country_are_recorded(self):
+        reg = ('global\ncountry JP: DFS-JP\nphy#20 (self-managed)\ncountry US: DFS-FCC\n'
+               'phy#2 (self-managed)\ncountry 00: DFS-UNSET\n')
+        self.assertEqual(boot_trace.regulatory_countries(reg, '2'),
+                         {'global_country': 'JP', 'phy_country': '00'})
+        self.assertEqual(boot_trace.regulatory_countries(reg, '5'), {'global_country': 'JP'})
+        self.assertEqual(boot_trace.regulatory_countries('global\ncountry private: x', '2'), {})
+
+    def test_radio_trace_tolerates_missing_observations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            trace = boot_trace.BootTrace(Path(directory), 'fixture', 'boot-fixture')
+            with patch.object(Path, 'read_text', return_value='0'), patch.object(boot, 'run', side_effect=[
+                SimpleNamespace(returncode=0, stdout='global\ncountry JP: DFS-JP'),
+                SimpleNamespace(returncode=0, stdout='Wiphy phy0\nSupported extended features:'),
+            ]):
+                boot.record_radio_state(trace, 'wlan0', 'device_ready')
+            self.assertIs(trace.document['events'][-1]['psk_handshake_offload_advertised'], False)
+            self.assertEqual(trace.document['events'][-1]['global_country'], 'JP')
+            with patch.object(Path, 'read_text', side_effect=FileNotFoundError()):
+                boot.record_radio_state(trace, 'wlan0', 'association_end')
+            self.assertEqual(set(trace.document['events'][-1]), {'radio_check', 'ms'})
+
     def test_missing_monitor_preserves_timeout_and_trace_rotates(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(os, 'sync'), contextlib.redirect_stdout(io.StringIO()):
             root = Path(directory)
@@ -253,6 +275,14 @@ class BootContracts(unittest.TestCase):
 
 
 class ArtifactTests(unittest.TestCase):
+
+    def test_userspace_handshake_changes_only_one_boot_argument(self):
+        normal = build_image.boot_cmdline('12345678-01', 'auto')
+        userspace = build_image.boot_cmdline('12345678-01', 'userspace')
+        self.assertEqual(normal.count('\n'), 1)
+        self.assertIn('sd_netboot.partuuid=12345678-01', normal)
+        self.assertNotIn('feature_disable=', normal)
+        self.assertEqual(userspace, normal.rstrip('\n') + ' brcmfmac.feature_disable=0x2000\n')
 
     def test_dracut_requests_cypress_provider_for_pi4_wifi(self):
         with tempfile.TemporaryDirectory() as directory:

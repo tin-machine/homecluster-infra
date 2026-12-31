@@ -86,7 +86,17 @@ rootfsはsystemd、overlay root、保持したnetworkdと共存するように�
 NetworkManagerにはboot MACを管理対象外にする設定を渡す。用途は`/etc/sd-netboot-role`で受け取る。
 k3s/desktopの自動provisioning、データ永続化、DHCP設定のapplyは本roleに含まない。
 
+`rpi_sd_wifi_handshake` の既定は `auto`。Pi 4 の接続比較で `userspace` を選ぶと、
+`cmdline.txt` に `brcmfmac.feature_disable=0x2000` を追加する。これは 6.18 系の
+brcmfmac でファームウェアの supplicant を無効にする指定。WPA2-PSK/CCMP の接続条件は共通。
+
 ## 診断と受入
+
+`boot-trace.json` の `requested_country` は `iw reg set` に渡した国コード。
+無線検出時と接続待ち終了時に、取得できた `global_country`、対象 PHY 固有の
+`phy_country`、ドライバーの `psk_handshake_offload_advertised` も記録する。
+共通規制ドメインだけを返す機器では `phy_country` は省略される。
+
 
 FATの`diagnostics/boot-status.txt`と`boot-events.jsonl`へ、boot ID、段階、固定reason、
 Wi-Fi MACを保存する。前回bootも含め128 KiB未満へ制限し、SSID/password/PSKは含めない。

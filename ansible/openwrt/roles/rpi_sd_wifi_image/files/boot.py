@@ -15,7 +15,7 @@ import sys
 import time
 import uuid
 
-from boot_trace import AssociationMonitor, BootTrace
+from boot_trace import AssociationMonitor, BootTrace, regulatory_countries
 from wifi_config import ConfigError, atomic_write, parse_wifi_config, supplicant_config
 
 STATE = Path('/run/sd-netboot-state')
@@ -221,6 +221,23 @@ def pin_mount(path, source, filesystem, options):
     run(['systemctl','daemon-reload'])
 
 
+def record_radio_state(trace, interface, phase):
+    fields = {'radio_check': phase}
+    try:
+        index = (Path('/sys/class/net')/interface/'phy80211'/'index').read_text().strip()
+        if index.isdecimal():
+            domains = run(['iw', 'reg', 'get'], timeout=2, check=False)
+            if domains.returncode == 0:
+                fields.update(regulatory_countries(domains.stdout, index))
+            info = run(['iw', 'phy', 'phy' + index, 'info'], timeout=2, check=False)
+            if info.returncode == 0 and 'Wiphy phy' + index in info.stdout:
+                fields['psk_handshake_offload_advertised'] = '4WAY_HANDSHAKE_STA_PSK' in info.stdout
+    except (OSError, subprocess.SubprocessError):
+        pass
+    trace.record(**fields)
+    trace.flush(force=True)
+
+
 def prepare():
     global DEADLINE
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -252,6 +269,7 @@ def prepare():
         with diag.trace.step('wifi_driver'):
             run(['modprobe','brcmfmac'])
             run(['iw','reg','set',config['country']])
+            diag.trace.record(requested_country=config['country'])
         diag.event('config_valid')
         with diag.trace.step('wifi_device'):
             def interfaces():
@@ -270,6 +288,7 @@ def prepare():
             atomic_write(STATE/'mac',mac)
             diag.set_network(interface,mac)
         diag.event('wifi_device_ready')
+        record_radio_state(diag.trace, interface, 'device_ready')
         with diag.trace.step('ram_runtime'):
             copy_runtime()
         network=(f'[Match]\nMACAddress={mac}\n\n[Link]\nRequiredForOnline=yes\n'
@@ -326,7 +345,10 @@ def root():
     try:
         interface=(STATE/'interface').read_text()
         with diag.trace.step('wifi_association'), AssociationMonitor(STATE/'wpa'/interface, diag.trace) as monitor:
-            wait_for(lambda: monitor.status(supplicant_status(interface)), 90, 'wifi_association_timeout')
+            try:
+                wait_for(lambda: monitor.status(supplicant_status(interface)), 90, 'wifi_association_timeout')
+            finally:
+                record_radio_state(diag.trace, interface, 'association_end')
         diag.event('wifi_associated')
         def lease():
             value=run(['networkctl','--json=short','dhcp-lease',interface],check=False)

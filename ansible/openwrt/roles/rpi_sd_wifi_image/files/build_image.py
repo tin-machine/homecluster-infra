@@ -303,6 +303,16 @@ def verify_image(image, output, manifest):
             raise ValueError('image_manifest_mismatch')
 
 
+def boot_cmdline(partuuid, wifi_handshake):
+    cmdline = ('console=serial0,115200 console=tty1 root=sd-netboot rw rd.shell=0 '
+               'rd.emergency=halt rd.hostonly=0 sd_netboot.partuuid=' + partuuid +
+               ' cgroup_enable=cpuset cgroup_enable=memory cgroup_memory=1')
+    if wifi_handshake == 'userspace':
+        # Bit 13 of the Pi 4 driver's feature list is the firmware supplicant.
+        cmdline += ' brcmfmac.feature_disable=0x2000'
+    return cmdline + '\n'
+
+
 def main():
     global LOG
     parser=argparse.ArgumentParser(description=__doc__)
@@ -310,6 +320,7 @@ def main():
         parser.add_argument('--'+name,type=Path,required=True)
     for name in ['kernel-release','image-id','source-revision']:
         parser.add_argument('--'+name,required=True)
+    parser.add_argument('--wifi-handshake', choices=('auto', 'userspace'), default='auto')
     parser.add_argument('--size-mib',type=int,default=512)
     args=parser.parse_args()
     if not ID.fullmatch(args.image_id) or not KERNEL.fullmatch(args.kernel_release) or not re.fullmatch('[0-9a-f]{40}',args.source_revision):
@@ -338,6 +349,7 @@ def main():
             raise ValueError('exact_kernel_modules_missing')
         manifest={'schema_version':1,'boot_protocol_version':1,'model':'pi4',
                   'image_id':args.image_id,'source_revision':args.source_revision,
+                  'wifi_handshake':args.wifi_handshake,
                   'kernel_release':args.kernel_release,'kernel_sha256':digest(kernel),
                   'modules_sha256':tree_digest(modules)}
         initrd=build_initrd(args,args.work_dir,manifest)
@@ -352,7 +364,7 @@ def main():
         signature=int(hashlib.sha256(args.image_id.encode()).hexdigest()[:8],16) or 1
         manifest['partuuid']=f'{signature:08x}-01'
         (boot/'config.txt').write_text('[all]\narm_64bit=1\nenable_uart=1\n[pi4]\nkernel=kernel8.img\ninitramfs initramfs-pxe-wifi.img followkernel\ncmdline=cmdline.txt\n[all]\n')
-        (boot/'cmdline.txt').write_text('console=serial0,115200 console=tty1 root=sd-netboot rw rd.shell=0 rd.emergency=halt rd.hostonly=0 sd_netboot.partuuid='+manifest['partuuid']+' cgroup_enable=cpuset cgroup_enable=memory cgroup_memory=1\n')
+        (boot/'cmdline.txt').write_text(boot_cmdline(manifest['partuuid'], args.wifi_handshake))
         (boot/'wifi.conf').write_bytes(EMPTY_WIFI)
         (boot/'diagnostics').mkdir()
         (boot/'README.txt').write_text('Pi4 Wi-Fi netboot candidate. Edit wifi.conf after writing the image.\nWPA2-Personal/CCMP, one SSID, IPv4. Values after = are literal; no quotes needed.\nOnly empty credentials are distributed. DHCP must provide root-path (17) and role (224).\nThe selected rootfs must contain the matching kernel-bundle.json; see the external rootfs-kernel-bundle.json.\nPi4 cold boot, real AP authentication and desktop/k3s acceptance still require physical testing.\nOn failure, collect diagnostics/boot-status.txt, boot-events.jsonl and boot-trace.json after power-off.\n')
