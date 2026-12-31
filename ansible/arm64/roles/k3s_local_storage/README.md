@@ -16,3 +16,11 @@ k3s_local_storage_ephemeral_agent_data: false
 - 既存の USB ディスク上で有効な swapfile、または同じディスクの swap パーティションを優先する。標準パスの `local-swap/swapfile` が停止中ならそのまま有効化する。新しく必要な場合だけ ext4 上に 0600 のファイルを全量確保し、`mkswap` 後に priority 10 で有効化する。zram との併用に対応する。
 - 起動ごとの storage play で再確認する。SSD が未接続のときは storage が失敗する。agent の起動にはデータ領域の mount と登録したデバイスの一致が必要。
 - 既存ノードを移すときは先に `findmnt --mountpoint /var/lib/rancher/k3s` と `swapon --show` を調べ、従来の swap サービスと起動責任を一つにする。Pod の swap 利用は kubelet の `memorySwap.swapBehavior` で別に設定する。
+
+## SD / Wi-Fi 起動時に接続中の USB ディスクを自動選択する
+
+この起動方式を有効にした stg agent は、SD の PARTUUID と FAT の実マウントを照合し、起動ディスクを除外する。USB リーダーの SD も除外対象になる。残りの USB ディスクが 1 台なら手動登録は不要。別用途の USB ストレージは同時に接続しない。
+
+**選択したディスクは初期化対象となる。** 既存の ext4 データ領域に管理用 swapfile がある場合、または既存 swap パーティションと使える ext4 がある場合はそのまま使う。新規の場合は GPT と 12 GiB の ext4 を作成し、2 GiB を host swap に割り当てる。複数候補や使用中の別マウントを検出した場合は停止する。
+
+Wi-Fi rootfs に `wifi-usb-storage-pull` と `homecluster-wifi-storage.service` を配置し、検証済み infra revision の bare Git を `/usr/share/homecluster/stg-infra.git` に同梱する。起動時に DHCP の役割を `/run/dhcp/role.env` に渡し、`ansible-pull` がその固定 revision の `k3s-wifi-agent-storage.yml` を実行する。k3s はこの unit の成功とマウントに依存させる。SSH は独立して起動する。選択結果は `/run/homecluster-wifi-storage.json` に残る。
