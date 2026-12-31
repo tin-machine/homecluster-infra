@@ -1,6 +1,6 @@
-# Pi4 SD Wi-Fi network root image
+# Raspberry Pi SD Wi-Fi network root image
 
-Pi4 Model B向けの独立した候補イメージ生成処理。既存の有線PXEイメージroleは変更しない。
+Pi 3B・3B+・4B 向けの独立した候補イメージ生成処理。既存の有線PXEイメージroleは変更しない。
 Ansibleは指定したARM64 builder上でdracut、FAT組立て、最終圧縮と再読込検査を実行する。
 実SDへの書込、DHCP変更、既存rootfs変更、再起動は行わない。
 
@@ -11,6 +11,12 @@ builderにはPython 3.14、dracut、cpio、kmod、gzip、xz、mtools、util-linu
 Pi4のkernel、modules、DTB、start4/fixup4、Wi-Fi firmwareを同じreleaseから準備し、
 sysrootはread-onlyでmountする。sysroot内にはPython 3.14、wpa_supplicant、wpa_cli、iw、
 systemd-networkd/networkctl、mount.nfs4が必要。networkctlのDHCP JSONはsystemd 261形式を使う。
+
+Pi 3B・3B+ の共通カードは `rpi_sd_wifi_model: pi3` を指定する（既定は `pi4`）。
+同世代の `kernel8.img`、`bootcode.bin`、`start.elf`、`fixup.dat`、両方の BCM2710 DTB と
+各機種の BCM43430 / BCM43455 無線 firmware を使う。配布直後の空の `wifi.conf` で最初に
+起動すると、`diagnostics/boot-status.txt` に `board` と `wifi_mac` を残し、設定待ち
+（`config_empty_value`）で止まる。登録後にカードへ Wi-Fi 設定を書き、3B は 2.4 GHz を選ぶ。
 
 独立したinventoryに`rpi_sd_image_builders`を定義し、`become`できる接続先を指定する。
 実inventoryや認証情報はこのrepositoryへ追加しない。
