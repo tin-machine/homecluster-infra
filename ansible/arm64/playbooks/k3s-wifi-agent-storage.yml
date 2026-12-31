@@ -13,7 +13,7 @@
       register: wifi_storage
       changed_when: >-
         (wifi_storage.stdout | from_json).data == 'initialized' or
-        (wifi_storage.stdout | from_json).swap != 'active'
+        (wifi_storage.stdout | from_json).swap not in ['active', 'absent']
     - name: ディスクの選択と swap の結果を当該起動に記録する
       ansible.builtin.copy:
         content: "{{ wifi_storage.stdout }}\n"

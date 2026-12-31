@@ -54,6 +54,10 @@ def select_disk(disks, boot_id, boot_partition, *, optional=False):
         if part["type"] != "part" or part["ro"] or part.get("children"):
             raise ValueError("USB disk has read-only or dependent block devices")
         unexpected = set(filter(None, part["mountpoints"])) - {str(swap.DATA), "[SWAP]"}
+        cache = Path("/var/lib/rancher/k3s/agent/containerd")
+        usb_cache = swap.DATA / "agent/containerd"
+        if swap.DATA != Path("/var/lib/rancher/k3s") and str(cache) in unexpected and usb_cache.exists() and usb_cache.samefile(cache):
+            unexpected.remove(str(cache))
         if unexpected:
             raise ValueError("USB contains a filesystem mounted elsewhere")
     return disk
