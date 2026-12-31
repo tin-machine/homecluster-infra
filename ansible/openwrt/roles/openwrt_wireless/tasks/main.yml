@@ -6,11 +6,12 @@
       - openwrt_wireless_interfaces | length > 0
     fail_msg: "openwrt_wireless_interfaces が未定義です。inventory でアクセスポイントを設定してください"
 
-- name: 無線キーが指定されていることを確認
+- name: 無線キーと任意の PMF 設定を確認
   ansible.builtin.assert:
     that:
       - item.key | default('') | length > 0
-    fail_msg: "{{ item.name }} の暗号化キーを設定してください"
+      - item.ieee80211w is not defined or (item.ieee80211w | string) in ['0', '1', '2']
+    fail_msg: "{{ item.name }} の暗号化キーと、明示した場合は ieee80211w（0、1、2）を確認してください"
   loop: "{{ openwrt_wireless_interfaces }}"
   loop_control:
     label: "{{ item.name | default(item.device | default('iface')) }}"

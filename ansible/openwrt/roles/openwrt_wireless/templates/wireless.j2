@@ -26,6 +26,9 @@ config wifi-iface '{{ iface.name }}'
 	option ssid '{{ iface.ssid }}'
 	option encryption '{{ iface.encryption }}'
 	option key '{{ iface.key }}'
+{% if iface.ieee80211w is defined %}
+	option ieee80211w '{{ iface.ieee80211w }}'
+{% endif %}
 {% if iface.ocv is defined %}
 	option ocv '{{ iface.ocv }}'
 {% endif %}
