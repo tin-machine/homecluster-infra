@@ -169,6 +169,25 @@ class BootContracts(unittest.TestCase):
 
 
 class ArtifactTests(unittest.TestCase):
+
+    def test_dracut_requests_cypress_provider_for_pi4_wifi(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            sysroot = work / 'sysroot'
+            (sysroot / 'usr/lib/python3.14').mkdir(parents=True)
+            args = SimpleNamespace(sysroot=sysroot, kernel_release='fixture')
+
+            def check_command(argv):
+                if argv[0] == 'dracut':
+                    drivers = argv[argv.index('--add-drivers') + 1].split()
+                    self.assertIn('brcmfmac', drivers)
+                    self.assertIn('brcmfmac-cyw', drivers)
+                    raise StopIteration
+
+            with patch.object(build_image, 'command', side_effect=check_command):
+                with self.assertRaises(StopIteration):
+                    build_image.build_initrd(args, work, {})
+
     def test_nfs_transport_names_have_site_independent_databases(self):
         with tempfile.TemporaryDirectory() as directory:
             p=Path(directory);build_image.write_network_databases(p)

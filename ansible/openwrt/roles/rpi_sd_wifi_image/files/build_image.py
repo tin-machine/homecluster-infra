@@ -186,7 +186,8 @@ def build_initrd(args, work, manifest):
     # dracut-install resolves all ELF dependencies, including Python extensions.
     extensions=['/'+str(p.relative_to(args.sysroot)) for p in (stdlib/'lib-dynload').glob('*.so')]
     module_dir=args.sysroot/'usr/lib/modules'/args.kernel_release
-    drivers='brcmfmac brcmutil cfg80211 rfkill mmc_block sdhci sdhci_iproc sdhci_pltfm sdhci_brcmstb bcm2835 bcm2835_mmc vfat nls_cp437 nls_iso8859_1 overlay nfs nfsv4 sunrpc iscsi_tcp sd_mod ext4'
+    # brcmfmac requests its Cypress provider at runtime when it probes the Pi 4 SDIO chip.
+    drivers='brcmfmac brcmfmac-cyw brcmutil cfg80211 rfkill mmc_block sdhci sdhci_iproc sdhci_pltfm sdhci_brcmstb bcm2835 bcm2835_mmc vfat nls_cp437 nls_iso8859_1 overlay nfs nfsv4 sunrpc iscsi_tcp sd_mod ext4'
     for driver in drivers.split():
         command(['modinfo','--basedir',args.sysroot,'--set-version',args.kernel_release,'--field','filename',driver])
     # Explicit modules/empty configuration prevent host-only credentials, cmdline and root settings.
