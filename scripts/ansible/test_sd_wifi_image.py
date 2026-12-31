@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -22,6 +23,7 @@ FILES=ROOT/'ansible/openwrt/roles/rpi_sd_wifi_image/files'
 sys.path.insert(0,str(FILES))
 import boot
 import build_image
+import boot_trace
 import wifi_config
 
 
@@ -138,6 +140,63 @@ class BootContracts(unittest.TestCase):
             self.assertIn(second.boot_id,(p/'boot-status.txt').read_text())
             with self.assertRaises(boot.BootError):
                 second.event('wifi_associated',reason='arbitrary_password')
+
+    def test_trace_captures_control_events_and_states_without_identifiers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            control = root/'wpa'/'wlan0'
+            control.parent.mkdir()
+            trace = boot_trace.BootTrace(root, 'fixture', 'boot-fixture')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as daemon:
+                daemon.bind(str(control))
+                daemon.settimeout(1)
+                with trace.step('wifi_association'), boot_trace.AssociationMonitor(control, trace) as monitor:
+                    command, peer = daemon.recvfrom(256)
+                    self.assertEqual(command, b'ATTACH')
+                    for message in [
+                        b'OK\n',
+                        b'<3>CTRL-EVENT-DISCONNECTED bssid=00:11:22:33:44:55 reason=15 locally_generated=1',
+                        b'<3>CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid="private-network" duration=10 reason=WRONG_KEY',
+                        b'<3>CTRL-EVENT-AUTH-REJECT status_code=17',
+                        b'<3>CTRL-EVENT-IGNORE password=private-password',
+                    ]:
+                        daemon.sendto(message, peer)
+                    self.assertFalse(monitor.status(['ssid=private-network', 'wpa_state=4WAY_HANDSHAKE']))
+                    self.assertTrue(monitor.status(['wpa_state=COMPLETED']))
+            text = (root/'boot-trace.json').read_text()
+            events = json.loads(text)['events']
+            self.assertIn('WRONG_KEY', text)
+            self.assertIn('4WAY_HANDSHAKE', text)
+            self.assertIn('COMPLETED', text)
+            self.assertTrue(any(e.get('reason') == 15 and e.get('locally_generated') == 1 for e in events))
+            self.assertTrue(any(e.get('status_code') == 17 for e in events))
+            for private in ('private-network', 'private-password', '00:11:22:33:44:55'):
+                self.assertNotIn(private, text)
+            self.assertFalse(monitor.local.exists())
+
+    def test_missing_monitor_preserves_timeout_and_trace_rotates(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(os, 'sync'), contextlib.redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            diag = boot.Diagnostics(root, 'fixture', '11111111-1111-1111-1111-111111111111')
+            diag.event('sd_detected')
+            with self.assertRaisesRegex(boot.BootError, 'wifi_association_timeout'):
+                with diag.trace.step('wifi_association'), boot_trace.AssociationMonitor(root/'wpa'/'wlan0', diag.trace) as monitor:
+                    self.assertFalse(monitor.status([]))
+                    for _ in range(400):
+                        diag.trace.record(event='DISCONNECTED', reason=15)
+                    raise boot.BootError('wifi_association_timeout')
+            saved = diag.trace.path.read_bytes()
+            self.assertLessEqual(len(saved), boot_trace.TRACE_LIMIT)
+            self.assertIn(b'unavailable', saved)
+            self.assertIn(b'failed', saved)
+            next_boot = boot.Diagnostics(root, 'fixture', '22222222-2222-2222-2222-222222222222')
+            next_boot.event('sd_detected')
+            with next_boot.trace.step('dhcp_options'):
+                pass
+            self.assertEqual((root/'previous-boot-trace.json').read_bytes(), saved)
+            self.assertNotIn(b'DISCONNECTED', next_boot.trace.path.read_bytes())
+            resumed = boot_trace.BootTrace(root, 'fixture', next_boot.boot_id)
+            self.assertEqual(resumed.document, next_boot.trace.document)
 
     def test_diagnostic_io_failure_is_not_boot_success(self):
         with tempfile.TemporaryDirectory() as directory,contextlib.redirect_stdout(io.StringIO()):

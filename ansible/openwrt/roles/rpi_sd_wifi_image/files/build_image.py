@@ -236,7 +236,7 @@ def build_initrd(args, work, manifest):
     mirror_userspace(tree,work/'runtime')
     runtime_code=work/'runtime/usr/lib/sd-netboot'
     runtime_code.mkdir(parents=True)
-    for name in ['boot.py','wifi_config.py']:
+    for name in ['boot.py','wifi_config.py','boot_trace.py']:
         shutil.copy2(FILES/name,runtime_code/name)
     command(['chroot',work/'runtime','/usr/bin/python3.14','-I','-c',
              "import sys;sys.path.insert(0,'/usr/lib/sd-netboot');import boot,ssl,ctypes,hashlib,socket;assert socket.getprotobyname('tcp')==6;assert hashlib.pbkdf2_hmac('sha1',b'password',b'IEEE',4096,32).hex().startswith('f42c6fc5')"])
@@ -257,7 +257,7 @@ def build_initrd(args, work, manifest):
             shutil.copytree(source,work/'exitrd'/name,symlinks=True,dirs_exist_ok=True)
     payload=tree/'usr/lib/sd-netboot'
     payload.mkdir(parents=True,exist_ok=True)
-    for name in ['boot.py','wifi_config.py']:
+    for name in ['boot.py','wifi_config.py','boot_trace.py']:
         shutil.copy2(FILES/name,payload/name)
     shutil.move(work/'runtime',payload/'runtime')
     shutil.move(work/'exitrd',payload/'exitrd')
@@ -355,7 +355,7 @@ def main():
         (boot/'cmdline.txt').write_text('console=serial0,115200 console=tty1 root=sd-netboot rw rd.shell=0 rd.emergency=halt rd.hostonly=0 sd_netboot.partuuid='+manifest['partuuid']+' cgroup_enable=cpuset cgroup_enable=memory cgroup_memory=1\n')
         (boot/'wifi.conf').write_bytes(EMPTY_WIFI)
         (boot/'diagnostics').mkdir()
-        (boot/'README.txt').write_text('Pi4 Wi-Fi netboot candidate. Edit wifi.conf after writing the image.\nWPA2-Personal/CCMP, one SSID, IPv4. Values after = are literal; no quotes needed.\nOnly empty credentials are distributed. DHCP must provide root-path (17) and role (224).\nThe selected rootfs must contain the matching kernel-bundle.json; see the external rootfs-kernel-bundle.json.\nPi4 cold boot, real AP authentication and desktop/k3s acceptance still require physical testing.\nOn failure, collect diagnostics/boot-status.txt and boot-events.jsonl after power-off.\n')
+        (boot/'README.txt').write_text('Pi4 Wi-Fi netboot candidate. Edit wifi.conf after writing the image.\nWPA2-Personal/CCMP, one SSID, IPv4. Values after = are literal; no quotes needed.\nOnly empty credentials are distributed. DHCP must provide root-path (17) and role (224).\nThe selected rootfs must contain the matching kernel-bundle.json; see the external rootfs-kernel-bundle.json.\nPi4 cold boot, real AP authentication and desktop/k3s acceptance still require physical testing.\nOn failure, collect diagnostics/boot-status.txt, boot-events.jsonl and boot-trace.json after power-off.\n')
         manifest['files']={str(p.relative_to(boot)):digest(p) for p in sorted(boot.rglob('*')) if p.is_file() and p.name!='wifi.conf'}
         (boot/'boot-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
         (args.output_dir/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')

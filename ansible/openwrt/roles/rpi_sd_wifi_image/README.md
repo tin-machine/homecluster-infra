@@ -91,7 +91,12 @@ k3s/desktopの自動provisioning、データ永続化、DHCP設定のapplyは本
 FATの`diagnostics/boot-status.txt`と`boot-events.jsonl`へ、boot ID、段階、固定reason、
 Wi-Fi MACを保存する。前回bootも含め128 KiB未満へ制限し、SSID/password/PSKは含めない。
 MACを事前取得できない場合も同じSDで確認・登録できる。
-Wi-Fi接続前の失敗は電源停止後にSDからこの2 fileを回収する。
+電源停止後に `diagnostics/boot-trace.json` も回収する。各処理の開始・終了・失敗を
+起動後のミリ秒で追える。Wi-Fi 接続待ちでは supplicant の状態、接続・切断・一時無効化などの
+イベント名、通知された理由やステータスコードを保存する。`monitor=attached` が購読開始を示す。
+SSID、一時鍵、生の制御メッセージは記録しない。Wi-Fi の反復イベントは RAM でまとめ、
+約10秒ごとと処理終了時に FAT へ保存する。詳細は1起動あたり最大6 KiBで、
+前回の起動には `previous-` が付く。
 HTTP診断受信口、boot file更新bundle、Pi5、データ用iSCSIは後続対応。
 
 ```sh
