@@ -15,6 +15,7 @@ import sys
 import time
 import uuid
 
+from boot_trace import AssociationMonitor, BootTrace, regulatory_countries
 from wifi_config import ConfigError, atomic_write, parse_wifi_config, supplicant_config
 
 STATE = Path('/run/sd-netboot-state')
@@ -67,6 +68,7 @@ class Diagnostics:
         self.boot_id = boot_id or Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         if not TOKEN.fullmatch(image_id) or str(uuid.UUID(self.boot_id)) != self.boot_id:
             raise BootError('diagnostic_identity_invalid')
+        self.trace = BootTrace(directory, image_id, self.boot_id)
         self.sequence = 0
         self.events = []
         self.last_stage = 'sd_detected'
@@ -100,6 +102,12 @@ class Diagnostics:
                         source = self.directory/name
                         if source.is_file():
                             atomic_write(self.directory/('previous-'+name), read_limited(source,58000))
+                    trace = self.trace.path
+                    previous = trace.with_name('previous-' + trace.name)
+                    if trace.is_file():
+                        os.replace(trace, previous)
+                    else:
+                        previous.unlink(missing_ok=True)
             summary = ''.join(f'{key}={value}\n' for key, value in event.items())
             atomic_write(status, summary)
             atomic_write(self.directory/'boot-events.jsonl', ''.join(json.dumps(e)+'\n' for e in self.events))
@@ -213,6 +221,23 @@ def pin_mount(path, source, filesystem, options):
     run(['systemctl','daemon-reload'])
 
 
+def record_radio_state(trace, interface, phase):
+    fields = {'radio_check': phase}
+    try:
+        index = (Path('/sys/class/net')/interface/'phy80211'/'index').read_text().strip()
+        if index.isdecimal():
+            domains = run(['iw', 'reg', 'get'], timeout=2, check=False)
+            if domains.returncode == 0:
+                fields.update(regulatory_countries(domains.stdout, index))
+            info = run(['iw', 'phy', 'phy' + index, 'info'], timeout=2, check=False)
+            if info.returncode == 0 and 'Wiphy phy' + index in info.stdout:
+                fields['psk_handshake_offload_advertised'] = '4WAY_HANDSHAKE_STA_PSK' in info.stdout
+    except (OSError, subprocess.SubprocessError):
+        pass
+    trace.record(**fields)
+    trace.flush(force=True)
+
+
 def prepare():
     global DEADLINE
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -238,28 +263,34 @@ def prepare():
     diag = Diagnostics(boot/'diagnostics',manifest['image_id'])
     diag.event('sd_detected')
     try:
-        config = parse_wifi_config(read_limited(boot/'wifi.conf',4097))
-        atomic_write(STATE/'wpa.conf',supplicant_config(config))
-        run(['modprobe','brcmfmac'])
-        run(['iw','reg','set',config['country']])
+        with diag.trace.step('wifi_config'):
+            config = parse_wifi_config(read_limited(boot/'wifi.conf',4097))
+            atomic_write(STATE/'wpa.conf',supplicant_config(config))
+        with diag.trace.step('wifi_driver'):
+            run(['modprobe','brcmfmac'])
+            run(['iw','reg','set',config['country']])
+            diag.trace.record(requested_country=config['country'])
         diag.event('config_valid')
-        def interfaces():
-            found=[]
-            for p in Path('/sys/class/net').glob('*'):
-                if (p/'wireless').is_dir() and (p/'device/driver').resolve().name=='brcmfmac':
-                    found.append(p.name)
-            if len(found)>1:
-                raise BootError('wifi_device_ambiguous')
-            return found[0] if found else None
-        interface=wait_for(interfaces,30,'wifi_device_missing')
-        if not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}',interface):
-            raise BootError('wifi_interface_invalid')
-        mac=(Path('/sys/class/net')/interface/'address').read_text().strip()
-        atomic_write(STATE/'interface',interface)
-        atomic_write(STATE/'mac',mac)
-        diag.set_network(interface,mac)
+        with diag.trace.step('wifi_device'):
+            def interfaces():
+                found=[]
+                for p in Path('/sys/class/net').glob('*'):
+                    if (p/'wireless').is_dir() and (p/'device/driver').resolve().name=='brcmfmac':
+                        found.append(p.name)
+                if len(found)>1:
+                    raise BootError('wifi_device_ambiguous')
+                return found[0] if found else None
+            interface=wait_for(interfaces,30,'wifi_device_missing')
+            if not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}',interface):
+                raise BootError('wifi_interface_invalid')
+            mac=(Path('/sys/class/net')/interface/'address').read_text().strip()
+            atomic_write(STATE/'interface',interface)
+            atomic_write(STATE/'mac',mac)
+            diag.set_network(interface,mac)
         diag.event('wifi_device_ready')
-        copy_runtime()
+        record_radio_state(diag.trace, interface, 'device_ready')
+        with diag.trace.step('ram_runtime'):
+            copy_runtime()
         network=(f'[Match]\nMACAddress={mac}\n\n[Link]\nRequiredForOnline=yes\n'
                  '[Network]\nDHCP=ipv4\nIPv6AcceptRA=no\nKeepConfiguration=yes\nIgnoreCarrierLoss=yes\n'
                  '[DHCPv4]\nClientIdentifier=mac\nRequestOptions=17 224\nSendRelease=no\n'
@@ -268,12 +299,13 @@ def prepare():
         atomic_write(STATE/'wpa-start','#!/bin/sh\nexec /usr/bin/wpa_supplicant -D nl80211 -i '+interface+' -c /run/sd-netboot-state/wpa.conf\n',0o700)
         # The same diagnostics object/sequence is reloaded by root().
         run(['systemctl','daemon-reload'])
-        run(['systemctl','start','sd-netboot-wpa.service','sd-netboot-networkd.service'])
-        for name,unit in [('wpa','sd-netboot-wpa.service'),('networkd','sd-netboot-networkd.service')]:
-            pid=run(['systemctl','show','--property=MainPID','--value',unit]).stdout.strip()
-            if not pid.isdecimal() or int(pid)<=1:
-                raise BootError('storage_daemon_missing')
-            atomic_write(STATE/(name+'.pid'),pid+'\n')
+        with diag.trace.step('network_daemons'):
+            run(['systemctl','start','sd-netboot-wpa.service','sd-netboot-networkd.service'])
+            for name,unit in [('wpa','sd-netboot-wpa.service'),('networkd','sd-netboot-networkd.service')]:
+                pid=run(['systemctl','show','--property=MainPID','--value',unit]).stdout.strip()
+                if not pid.isdecimal() or int(pid)<=1:
+                    raise BootError('storage_daemon_missing')
+                atomic_write(STATE/(name+'.pid'),pid+'\n')
     except ConfigError as error:
         diag.event(diag.last_stage,'fail',error.reason)
         raise BootError(error.reason) from None
@@ -298,15 +330,25 @@ def diagnostics():
     return diag,manifest
 
 
+def supplicant_status(interface):
+    # The daemon runs in a different root. Its reply must reach the client
+    # through the shared state mount, including when their /tmp differs.
+    status = run(['wpa_cli', '-p', str(STATE/'wpa'), '-s', str(STATE),
+                  '-i', interface, 'status'], check=False)
+    return status.stdout.splitlines() if status.returncode == 0 else []
+
+
 def root():
     global DEADLINE
     DEADLINE=float((STATE/'deadline').read_text())
     diag,manifest=diagnostics()
     try:
         interface=(STATE/'interface').read_text()
-        def associated():
-            return 'wpa_state=COMPLETED' in run(['wpa_cli','-p',str(STATE/'wpa'),'-i',interface,'status'],check=False).stdout.splitlines()
-        wait_for(associated,90,'wifi_association_timeout')
+        with diag.trace.step('wifi_association'), AssociationMonitor(STATE/'wpa'/interface, diag.trace) as monitor:
+            try:
+                wait_for(lambda: monitor.status(supplicant_status(interface)), 90, 'wifi_association_timeout')
+            finally:
+                record_radio_state(diag.trace, interface, 'association_end')
         diag.event('wifi_associated')
         def lease():
             value=run(['networkctl','--json=short','dhcp-lease',interface],check=False)
@@ -316,42 +358,48 @@ def root():
                 return json.loads(value.stdout)
             except ValueError:
                 return None
-        bound=wait_for(lease,60,'dhcp_timeout')
+        with diag.trace.step('dhcp_lease'):
+            bound=wait_for(lease,60,'dhcp_timeout')
         diag.event('dhcp_bound')
-        selection=select_root(bound)
-        atomic_write(STATE/'selection.json',json.dumps(selection))
+        with diag.trace.step('dhcp_options'):
+            selection=select_root(bound)
+            atomic_write(STATE/'selection.json',json.dumps(selection))
         diag.event('root_selected')
-        lower=LOWER
-        lower.mkdir()
-        pin_mount(lower,selection['server']+':'+selection['path'],'nfs4','ro,vers=4.2,proto=tcp,hard')
-        process=subprocess.Popen(['mount','-t','nfs4','-o','ro,vers=4.2,proto=tcp,hard',selection['server']+':'+selection['path'],str(lower)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        end=min(time.monotonic()+120,DEADLINE)
-        while process.poll() is None and time.monotonic()<end:
-            time.sleep(1)
-        if process.poll() is None:
-            process.send_signal(signal.SIGTERM)
-            raise BootError('root_mount_timeout_unknown')
-        if process.returncode:
-            raise BootError('root_mount_failed')
+        with diag.trace.step('nfs_mount'):
+            lower=LOWER
+            lower.mkdir()
+            pin_mount(lower,selection['server']+':'+selection['path'],'nfs4','ro,vers=4.2,proto=tcp,hard')
+            process=subprocess.Popen(['mount','-t','nfs4','-o','ro,vers=4.2,proto=tcp,hard',selection['server']+':'+selection['path'],str(lower)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            end=min(time.monotonic()+120,DEADLINE)
+            while process.poll() is None and time.monotonic()<end:
+                time.sleep(1)
+            if process.poll() is None:
+                process.send_signal(signal.SIGTERM)
+                raise BootError('root_mount_timeout_unknown')
+            if process.returncode:
+                raise BootError('root_mount_failed')
         diag.event('root_mounted')
-        verify_root(lower,manifest)
+        with diag.trace.step('kernel_bundle'):
+            verify_root(lower,manifest)
         diag.event('kernel_compatible')
-        for name in ['upper','work']:
-            (OVERLAY/name).mkdir(parents=True)
-        Path('/sysroot').mkdir(exist_ok=True)
-        run(['mount','-t','overlay','overlay','-o',f'lowerdir={lower},upperdir={OVERLAY}/upper,workdir={OVERLAY}/work','/sysroot'])
-        # Preserve one immutable role selection for this boot; renewal never switches OS.
-        role='roles='+selection.get('roles',selection.get('role',''))+'\nstage='+selection['stage']+'\noverlay_id='+selection['overlay_id']+'\n'
-        atomic_write('/sysroot/etc/sd-netboot-role',role)
-        atomic_write('/sysroot/etc/NetworkManager/conf.d/00-sd-netboot.conf',
-                     '[keyfile]\nunmanaged-devices=mac:'+(STATE/'mac').read_text()+'\n',0o644)
-        wants=Path('/sysroot/etc/systemd/system/multi-user.target.wants')
-        wants.mkdir(parents=True,exist_ok=True)
-        (wants/'sd-netboot-userspace.service').symlink_to('/run/systemd/system/sd-netboot-userspace.service')
-        # dracut's shutdown image remains available independently of NFS.
-        run(['cp','-a',str(PAYLOAD/'exitrd')+'/.','/run/initramfs'])
-        atomic_write('/run/initramfs/.need_shutdown','')
-        atomic_write('/run/initramfs/.sd-netboot','')
+        with diag.trace.step('root_overlay'):
+            for name in ['upper','work']:
+                (OVERLAY/name).mkdir(parents=True)
+            Path('/sysroot').mkdir(exist_ok=True)
+            run(['mount','-t','overlay','overlay','-o',f'lowerdir={lower},upperdir={OVERLAY}/upper,workdir={OVERLAY}/work','/sysroot'])
+        with diag.trace.step('switch_root_setup'):
+            # Preserve one immutable role selection for this boot; renewal never switches OS.
+            role='roles='+selection.get('roles',selection.get('role',''))+'\nstage='+selection['stage']+'\noverlay_id='+selection['overlay_id']+'\n'
+            atomic_write('/sysroot/etc/sd-netboot-role',role)
+            atomic_write('/sysroot/etc/NetworkManager/conf.d/00-sd-netboot.conf',
+                         '[keyfile]\nunmanaged-devices=mac:'+(STATE/'mac').read_text()+'\n',0o644)
+            wants=Path('/sysroot/etc/systemd/system/multi-user.target.wants')
+            wants.mkdir(parents=True,exist_ok=True)
+            (wants/'sd-netboot-userspace.service').symlink_to('/run/systemd/system/sd-netboot-userspace.service')
+            # dracut's shutdown image remains available independently of NFS.
+            run(['cp','-a',str(PAYLOAD/'exitrd')+'/.','/run/initramfs'])
+            atomic_write('/run/initramfs/.need_shutdown','')
+            atomic_write('/run/initramfs/.sd-netboot','')
         diag.event('switch_root_started')
         Path('/run/sd-netboot-root-ready').touch()
     except (BootError,OSError,ValueError,subprocess.SubprocessError) as error:
