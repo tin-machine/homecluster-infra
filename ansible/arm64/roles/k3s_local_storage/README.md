@@ -24,3 +24,9 @@ k3s_local_storage_ephemeral_agent_data: false
 **選択したディスクは初期化対象となる。** 既存の ext4 データ領域に管理用 swapfile がある場合、または既存 swap パーティションと使える ext4 がある場合はそのまま使う。新規の場合は GPT と 12 GiB の ext4 を作成し、2 GiB を host swap に割り当てる。複数候補や使用中の別マウントを検出した場合は停止する。
 
 Wi-Fi rootfs に `wifi-usb-storage-pull` と `homecluster-wifi-storage.service` を配置し、検証済み infra revision の bare Git を `/usr/share/homecluster/stg-infra.git` に同梱する。起動時に DHCP の役割を `/run/dhcp/role.env` に渡し、`ansible-pull` がその固定 revision の `k3s-wifi-agent-storage.yml` を実行する。k3s はこの unit の成功とマウントに依存させる。SSH は独立して起動する。選択結果は `/run/homecluster-wifi-storage.json` に残る。
+
+### Wi-Fi agent の iSCSI と USB キャッシュの併用
+
+配布 rootfs の `/etc/homecluster/wifi-iscsi.json` で対象 agent を指定する。`node` は DHCP で照合する機体名、`lun_device` はその機体専用 LUN の iSCSI by-path、`lun_uuid` はその ext4 の UUID、`usb_optional` は SSD なし運転を許す場合だけ `true` とする。データ領域は起動前に用意し、`.homecluster/wifi-agent-owner` に機体名を保存する。storage unit を iSCSI mount unit に依存させ、k3s を storage unit に依存させる。
+
+起動 SD 以外の USB ディスクがあれば、`/var/lib/homecluster-usb` にマウントして、その `agent/containerd` を iSCSI 上の同名ディレクトリに bind mount する。swapfile も USB に置く。USB なしを許す機体は iSCSI 側の containerd を使い、必要なイメージを再取得する。接続済みの USB ストレージが認識途中のときや LUN 照合に失敗したときは起動を止める。接続の変更はノードを停止してから行う。参加資格情報の配布と既存データの移行は機体別の起動設定で扱う。

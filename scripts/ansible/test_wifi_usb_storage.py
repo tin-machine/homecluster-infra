@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ansible/arm64/roles/k3s_local_storage/files"))
 import wifi_usb_storage as wifi
+import wifi_hybrid_storage as hybrid
 
 
 def disk(name, transport, partuuid, mountpoints=None):
@@ -62,6 +63,35 @@ class SelectDisk(unittest.TestCase):
         self.data["size"] = 4 * 1024 ** 3
         with self.assertRaises(ValueError):
             self.select()
+
+
+class HybridBoot(unittest.TestCase):
+    def test_absent_disk_only_allowed_for_optional_healthy_bus(self):
+        for optional, pending, allowed in ((True, False, True), (True, True, False), (False, False, False)):
+            with (self.subTest(optional=optional, pending=pending),
+                  patch.object(hybrid, "check_base"),
+                  patch.object(wifi, "check_role"),
+                  patch.object(wifi, "read_disk", return_value=None),
+                  patch.object(wifi, "reconcile") as initialize_usb,
+                  patch.object(hybrid, "pending_usb_storage", return_value=pending),
+                  patch.object(hybrid.swap, "DATA", hybrid.BASE),
+                  patch.object(hybrid, "cache_dir"),
+                  patch.object(hybrid.os.path, "ismount", return_value=False),
+                  patch.object(hybrid.subprocess, "run"), patch.object(hybrid.time, "sleep")):
+                if allowed:
+                    self.assertEqual(hybrid.prepare({"usb_optional": optional})["backend"], "iscsi")
+                else:
+                    with self.assertRaises(ValueError):
+                        hybrid.prepare({"usb_optional": optional})
+                initialize_usb.assert_not_called()
+
+    def test_wrong_lun_uuid_stops_before_touching_usb(self):
+        with (patch.object(wifi, "check_role"), patch.object(wifi, "read_disk") as select,
+              patch.object(hybrid.swap, "output", return_value="/dev/sdz ext4 other"),
+              self.assertRaises(ValueError)):
+            hybrid.prepare({"lun_device": "/dev/disk/by-path/ip-example-iscsi-a-lun-1",
+                            "lun_uuid": "expected", "usb_optional": True})
+        select.assert_not_called()
 
 
 if __name__ == "__main__":
