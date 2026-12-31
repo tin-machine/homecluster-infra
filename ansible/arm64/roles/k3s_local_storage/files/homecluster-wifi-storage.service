@@ -6,6 +6,7 @@ ConditionPathExists=/etc/sd-netboot-role
 
 [Service]
 Type=oneshot
+Environment=LC_ALL=C.UTF-8
 ExecStart=/usr/local/sbin/wifi-usb-storage-pull
 RemainAfterExit=yes
 TimeoutStartSec=5min
