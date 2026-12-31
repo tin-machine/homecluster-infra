@@ -311,6 +311,14 @@ def diagnostics():
     return diag,manifest
 
 
+def supplicant_status(interface):
+    # The daemon runs in a different root. Its reply must reach the client
+    # through the shared state mount, including when their /tmp differs.
+    status = run(['wpa_cli', '-p', str(STATE/'wpa'), '-s', str(STATE),
+                  '-i', interface, 'status'], check=False)
+    return status.stdout.splitlines() if status.returncode == 0 else []
+
+
 def root():
     global DEADLINE
     DEADLINE=float((STATE/'deadline').read_text())
@@ -318,10 +326,7 @@ def root():
     try:
         interface=(STATE/'interface').read_text()
         with diag.trace.step('wifi_association'), AssociationMonitor(STATE/'wpa'/interface, diag.trace) as monitor:
-            def associated():
-                status = run(['wpa_cli','-p',str(STATE/'wpa'),'-i',interface,'status'],check=False)
-                return monitor.status(status.stdout.splitlines())
-            wait_for(associated,90,'wifi_association_timeout')
+            wait_for(lambda: monitor.status(supplicant_status(interface)), 90, 'wifi_association_timeout')
         diag.event('wifi_associated')
         def lease():
             value=run(['networkctl','--json=short','dhcp-lease',interface],check=False)

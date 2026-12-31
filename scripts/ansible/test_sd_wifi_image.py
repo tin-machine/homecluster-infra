@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -173,6 +174,30 @@ class BootContracts(unittest.TestCase):
             for private in ('private-network', 'private-password', '00:11:22:33:44:55'):
                 self.assertNotIn(private, text)
             self.assertFalse(monitor.local.exists())
+
+    @unittest.skipUnless(shutil.which('wpa_cli'), 'wpa_cli required for control socket test')
+    def test_status_reply_uses_the_shared_state_mount(self):
+        with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as daemon:
+            state = Path(directory)
+            control = state/'wpa'
+            control.mkdir()
+            daemon.bind(str(control/'wlan0'))
+            daemon.settimeout(2)
+            observed = []
+
+            def respond():
+                request, peer = daemon.recvfrom(256)
+                observed.append((request, Path(peer).parent))
+                daemon.sendto(b'wpa_state=COMPLETED\n', peer)
+
+            thread = threading.Thread(target=respond)
+            thread.start()
+            try:
+                with patch.object(boot, 'STATE', state):
+                    self.assertIn('wpa_state=COMPLETED', boot.supplicant_status('wlan0'))
+            finally:
+                thread.join(3)
+            self.assertEqual(observed, [(b'STATUS', state)])
 
     def test_missing_monitor_preserves_timeout_and_trace_rotates(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(os, 'sync'), contextlib.redirect_stdout(io.StringIO()):
