@@ -9,6 +9,9 @@ config options 'tgt'
 config target '{{ loop.index }}'
 	option name '{{ item.target_iqn }}'
 	list allow_address '{{ item.client_ip }}'
+{% for address in item.additional_client_ips | default([]) %}
+	list allow_address '{{ address }}'
+{% endfor %}
 	list allow_name '{{ item.initiator_iqn }}'
 
 config lun '{{ loop.index }}_1'

@@ -36,7 +36,16 @@
       - (item.initiator_iqn | default('') | string | length) > 0
       - (item.client_ip | default('') | string | length) > 0
       - (item.size_gib | default(0) | int) > 0
+      - additional_ips is sequence and additional_ips is not string and additional_ips is not mapping
+      - additional_ips | select('string') | list | length == additional_ips | length
+      - additional_ips | select('match', ipv4_address) | list | length == additional_ips | length
+      - additional_ips | unique | list | length == additional_ips | length
+      - item.client_ip not in additional_ips
     fail_msg: "openwrt_iscsi_targets の各要素に name/target_iqn/backing_file/initiator_iqn/client_ip/size_gib を定義し、backing_file は openwrt_iscsi_backing_dir 配下にしてください"
+  vars:
+    additional_ips: "{{ item.additional_client_ips | default([]) }}"
+    ipv4_octet: '(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
+    ipv4_address: '{{ "^(?:" ~ ipv4_octet ~ "[.]){3}" ~ ipv4_octet ~ "\Z" }}'
   loop: "{{ openwrt_iscsi_targets }}"
   loop_control:
     label: "{{ item.name | default('undefined') }}"
