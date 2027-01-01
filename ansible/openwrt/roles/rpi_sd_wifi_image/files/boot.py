@@ -257,8 +257,14 @@ def identify_radio(diag):
     return interface, mac
 
 
-def pi3_board(compatible):
-    models = {b'raspberrypi,3-model-b': '3B', b'raspberrypi,3-model-b-plus': '3B+'}
+FACTORY_BOARDS = {
+    'pi3': {b'raspberrypi,3-model-b': '3B', b'raspberrypi,3-model-b-plus': '3B+'},
+    'pi5': {b'raspberrypi,5-model-b': '5B'},
+}
+
+
+def detect_board(model, compatible):
+    models = FACTORY_BOARDS[model]
     for value in compatible.split(b'\0'):
         if value in models:
             return models[value]
@@ -267,7 +273,7 @@ def pi3_board(compatible):
 
 def read_wifi_settings(path, model, diag):
     raw = read_limited(path, 4097)
-    if model == 'pi3' and raw == b'country=JP\nssid=\npassword=\n':
+    if model in FACTORY_BOARDS and raw == b'country=JP\nssid=\npassword=\n':
         # A factory card identifies an unregistered board without joining any network.
         run(['modprobe', 'brcmfmac'])
         identify_radio(diag)
@@ -294,12 +300,12 @@ def prepare():
     pin_mount(boot,str(device),'vfat','rw,nosuid,nodev,noexec,umask=0077')
     run(['mount','-t','vfat','-o','rw,nosuid,nodev,noexec,umask=0077',str(device),str(boot)])
     manifest = json.loads(read_limited(boot/'boot-manifest.json',1024*1024))
-    if manifest.get('partuuid') != parts[0] or manifest.get('model') not in ('pi3', 'pi4'):
+    if manifest.get('partuuid') != parts[0] or manifest.get('model') not in ('pi3', 'pi4', 'pi5'):
         raise BootError('boot_manifest_mismatch')
     atomic_write(STATE/'manifest.json', json.dumps(manifest))
     diag = Diagnostics(boot/'diagnostics',manifest['image_id'])
-    if manifest['model'] == 'pi3':
-        diag.context['board'] = pi3_board(Path('/proc/device-tree/compatible').read_bytes())
+    if manifest['model'] in FACTORY_BOARDS:
+        diag.context['board'] = detect_board(manifest['model'], Path('/proc/device-tree/compatible').read_bytes())
     diag.event('sd_detected')
     try:
         with diag.trace.step('wifi_config'):
@@ -391,10 +397,10 @@ def root():
             atomic_write(STATE/'selection.json',json.dumps(selection))
         diag.event('root_selected')
         with diag.trace.step('nfs_mount'):
-            if manifest['model'] == 'pi3':
+            if manifest['model'] in ('pi3', 'pi5'):
                 run(['modprobe', 'nfs'])
                 mac = (STATE/'mac').read_text().strip()
-                Path('/sys/module/nfs/parameters/nfs4_unique_id').write_text('pi3-' + mac.replace(':', ''))
+                Path('/sys/module/nfs/parameters/nfs4_unique_id').write_text(manifest['model'] + '-' + mac.replace(':', ''))
             lower=LOWER
             lower.mkdir()
             pin_mount(lower,selection['server']+':'+selection['path'],'nfs4','ro,vers=4.2,proto=tcp,hard')
