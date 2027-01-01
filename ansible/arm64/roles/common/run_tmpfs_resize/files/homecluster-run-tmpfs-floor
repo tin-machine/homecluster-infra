@@ -1,0 +1,12 @@
+#!/bin/sh
+# Raise /run's tmpfs limit without reserving memory or shrinking larger mounts.
+set -eu
+export LC_ALL=C
+case "${1:-}" in ''|*[!0-9]*) echo "expected a minimum size in MiB" >&2; exit 2 ;; esac
+test "$1" -gt 0
+test "$(findmnt -rn -M /run -o FSTYPE)" = tmpfs
+capacity_kib=$(df -Pk /run | awk 'END { print $2 }')
+if [ "$capacity_kib" -lt "$(($1 * 1024))" ]; then
+    mount -o "remount,size=${1}M" /run
+    echo resized
+fi

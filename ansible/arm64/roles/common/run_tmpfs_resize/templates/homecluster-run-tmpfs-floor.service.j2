@@ -1,0 +1,14 @@
+[Unit]
+Description=Ensure sufficient space in /run before boot services start
+DefaultDependencies=no
+After=systemd-remount-fs.service
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/homecluster-run-tmpfs-floor {{ run_tmpfs_target_mb | default(run_tmpfs_floor_mb) | int }}
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target
