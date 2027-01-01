@@ -292,27 +292,42 @@ class ArtifactTests(unittest.TestCase):
         for compat, chip, model in [
             ('3-model-b', '43430', '3B'), ('3-model-b-plus', '43455', '3B+'),
         ]:
-            self.assertEqual(boot.pi3_board(f'raspberrypi,{compat}\0brcm,bcm2837\0'.encode()), model)
+            self.assertEqual(boot.detect_board('pi3', f'raspberrypi,{compat}\0brcm,bcm2837\0'.encode()), model)
             self.assertIn(f'brcmfmac{chip}-sdio.raspberrypi,{compat}', build_image.WIFI_FIRMWARE['pi3'])
         with self.assertRaisesRegex(boot.BootError, 'boot_manifest_mismatch'):
-            boot.pi3_board(b'raspberrypi,4-model-b\0')
+            boot.detect_board('pi3', b'raspberrypi,4-model-b\0')
 
-    def test_factory_pi3_records_radio_before_rejecting_empty_credentials(self):
+    def test_pi5_model_b_boot_assets_and_radio(self):
+        self.assertEqual(set(build_image.BOOT_FILES['pi5']), {
+            'bcm2712-rpi-5-b.dtb', 'overlays/bcm2712d0.dtbo', 'overlays/overlay_map.dtb',
+        })
+        self.assertEqual(build_image.WIFI_FIRMWARE['pi5'], ('brcmfmac43455-sdio',))
+        self.assertEqual(boot.detect_board('pi5', b'raspberrypi,5-model-b\0brcm,bcm2712\0'), '5B')
+        with self.assertRaisesRegex(boot.BootError, 'boot_manifest_mismatch'):
+            boot.detect_board('pi5', b'raspberrypi,5-compute-module\0brcm,bcm2712\0')
+
+    def test_factory_cards_record_radio_before_rejecting_empty_credentials(self):
+        for model, board, interface in [('pi3', '3B', 'wlan0'), ('pi5', '5B', 'wld0')]:
+            with self.subTest(model=model):
+                self.check_factory_radio(model, board, interface)
+
+    def check_factory_radio(self, model, board, interface):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
             root = Path(directory)
             card = root / 'wifi.conf'
             card.write_bytes(build_image.EMPTY_WIFI)
-            diag = boot.Diagnostics(root / 'diagnostics', 'pi3-fixture')
-            diag.context['board'] = '3B'
+            diag = boot.Diagnostics(root / 'diagnostics', model + '-fixture')
+            diag.context['board'] = board
             def found_radio(record):
-                record.set_network('wlan0', '02:00:00:00:00:03')
+                record.set_network(interface, '02:00:00:00:00:03')
             with patch.object(boot, 'identify_radio', side_effect=found_radio), patch.object(boot, 'run') as called:
                 with self.assertRaises(wifi_config.ConfigError) as error:
-                    boot.read_wifi_settings(card, 'pi3', diag)
+                    boot.read_wifi_settings(card, model, diag)
                 self.assertEqual(error.exception.reason, 'config_empty_value')
                 called.assert_called_once_with(['modprobe', 'brcmfmac'])
             status = (root / 'diagnostics/boot-status.txt').read_text()
-            self.assertIn('board=3B\n', status)
+            self.assertIn(f'board={board}\n', status)
+            self.assertIn(f'interface={interface}\n', status)
             self.assertIn('wifi_mac=02:00:00:00:00:03\n', status)
             with patch.object(boot, 'run') as called:
                 with self.assertRaises(wifi_config.ConfigError):

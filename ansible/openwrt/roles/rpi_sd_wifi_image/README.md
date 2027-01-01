@@ -1,6 +1,6 @@
 # Raspberry Pi SD Wi-Fi network root image
 
-Pi 3B・3B+・4B 向けの独立した候補イメージ生成処理。既存の有線PXEイメージroleは変更しない。
+Pi 3B・3B+・4B・5B 向けの独立した候補イメージ生成処理。既存の有線PXEイメージroleは変更しない。
 Ansibleは指定したARM64 builder上でdracut、FAT組立て、最終圧縮と再読込検査を実行する。
 実SDへの書込、DHCP変更、既存rootfs変更、再起動は行わない。
 
@@ -17,6 +17,13 @@ Pi 3B・3B+ の共通カードは `rpi_sd_wifi_model: pi3` を指定する（既
 各機種の BCM43430 / BCM43455 無線 firmware を使う。配布直後の空の `wifi.conf` で最初に
 起動すると、`diagnostics/boot-status.txt` に `board` と `wifi_mac` を残し、設定待ち
 （`config_empty_value`）で止まる。登録後にカードへ Wi-Fi 設定を書き、3B は 2.4 GHz を選ぶ。
+
+Pi 5 Model B は `rpi_sd_wifi_model: pi5` を指定する。対象のカーネルを `kernel8.img` として
+渡し、同じビルドの BCM2712 DTB と modules、ファームウェアの
+`overlays/bcm2712d0.dtbo` と `overlays/overlay_map.dtb` を揃える。配布版は
+BCM43455 の SDIO firmware・NVRAM・CLM を含む。空のカードで最初に起動すると、
+Pi 3 と同じ手順で `board=5B` と無線 MAC を採取できる。Pi 5 Model B 以外の BCM2712
+機種は対象外。Wi-Fi NFS 起動試験にはこのカーネルに対応した rootfs を用意する。
 
 独立したinventoryに`rpi_sd_image_builders`を定義し、`become`できる接続先を指定する。
 実inventoryや認証情報はこのrepositoryへ追加しない。

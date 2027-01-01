@@ -24,10 +24,12 @@ EMPTY_WIFI = b'country=JP\nssid=\npassword=\n'
 BOOT_FILES = {
     'pi3': ('bootcode.bin', 'start.elf', 'fixup.dat', 'bcm2710-rpi-3-b.dtb', 'bcm2710-rpi-3-b-plus.dtb'),
     'pi4': ('start4.elf', 'fixup4.dat', 'bcm2711-rpi-4-b.dtb'),
+    'pi5': ('bcm2712-rpi-5-b.dtb', 'overlays/bcm2712d0.dtbo', 'overlays/overlay_map.dtb'),
 }
 WIFI_FIRMWARE = {
     'pi3': ('brcmfmac43430-sdio.raspberrypi,3-model-b', 'brcmfmac43455-sdio.raspberrypi,3-model-b-plus'),
     'pi4': ('brcmfmac43455-sdio.raspberrypi,4-model-b',),
+    'pi5': ('brcmfmac43455-sdio',),
 }
 
 
@@ -370,12 +372,13 @@ def main():
         boot.mkdir()
         for name in ('kernel8.img', *BOOT_FILES[args.model]):
             copy_plain(args.tftp_dir/name,boot/name)
-        if (args.tftp_dir/'overlays').is_dir():
+        if args.model != 'pi5' and (args.tftp_dir/'overlays').is_dir():
             copy_plain(args.tftp_dir/'overlays',boot/'overlays')
         shutil.copyfile(initrd,boot/'initramfs-pxe-wifi.img')
         signature=int(hashlib.sha256(args.image_id.encode()).hexdigest()[:8],16) or 1
         manifest['partuuid']=f'{signature:08x}-01'
-        (boot/'config.txt').write_text(f'[all]\narm_64bit=1\nenable_uart=1\n[{args.model}]\nkernel=kernel8.img\ninitramfs initramfs-pxe-wifi.img followkernel\ncmdline=cmdline.txt\n[all]\n')
+        pi5_config = 'device_tree=bcm2712-rpi-5-b.dtb\ndtparam=pciex1\n' if args.model == 'pi5' else ''
+        (boot/'config.txt').write_text(f'[all]\narm_64bit=1\nenable_uart=1\n[{args.model}]\nkernel=kernel8.img\ninitramfs initramfs-pxe-wifi.img followkernel\ncmdline=cmdline.txt\n{pi5_config}[all]\n')
         (boot/'cmdline.txt').write_text(boot_cmdline(manifest['partuuid'], args.wifi_handshake))
         (boot/'wifi.conf').write_bytes(EMPTY_WIFI)
         (boot/'diagnostics').mkdir()
