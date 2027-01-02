@@ -1,0 +1,9 @@
+[Unit]
+Description=Disable Wi-Fi power saving on present Raspberry Pi interfaces
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/homecluster-rpi-wifi-power
+
+[Install]
+WantedBy=multi-user.target

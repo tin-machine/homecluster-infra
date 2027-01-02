@@ -1,0 +1,49 @@
+---
+- name: Identify Raspberry Pi hardware
+  ansible.builtin.command: grep -aq "^Raspberry Pi " /proc/device-tree/model
+  register: rpi_wifi_policy_board
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Apply the wireless policy on the running Pi
+  when: rpi_wifi_policy_board.rc == 0
+  block:
+    - name: Install the per-interface service and device rule
+      ansible.builtin.include_tasks: install.yml
+
+    - name: Reload systemd after updating the policy files
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: rpi_wifi_policy_files is changed or rpi_wifi_policy_enabled is changed
+
+    - name: Reload udev rules without retriggering existing interfaces
+      ansible.builtin.command: udevadm control --reload
+      when: rpi_wifi_policy_files is changed
+      changed_when: true
+
+    - name: Find currently present Wi-Fi interfaces
+      ansible.builtin.shell: |
+        for dev in /sys/class/net/*; do
+          if test -e "$dev/phy80211"; then basename "$dev"; fi
+        done
+      register: rpi_wifi_policy_devices
+      changed_when: false
+      check_mode: false
+
+    - name: Read the current power-save state
+      ansible.builtin.command:
+        argv: [iw, dev, "{{ item }}", get, power_save]
+      loop: "{{ rpi_wifi_policy_devices.stdout_lines }}"
+      register: rpi_wifi_policy_states
+      changed_when: false
+      check_mode: false
+
+    - name: Disable power saving on interfaces reporting it enabled
+      ansible.builtin.command:
+        argv: [/usr/libexec/homecluster-rpi-wifi-power, "{{ item.item }}"]
+      changed_when: true
+      loop: "{{ rpi_wifi_policy_states.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: "'Power save: off' not in item.stdout"

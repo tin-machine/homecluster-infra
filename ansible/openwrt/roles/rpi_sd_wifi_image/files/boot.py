@@ -288,6 +288,11 @@ def prepare():
             atomic_write(STATE/'mac',mac)
             diag.set_network(interface,mac)
         diag.event('wifi_device_ready')
+        try:
+            result = run(['iw', 'dev', interface, 'set', 'power_save', 'off'], timeout=3, check=False)
+            diag.trace.record(wifi_power_save_request='accepted' if result.returncode == 0 else 'failed')
+        except (OSError, subprocess.SubprocessError):
+            diag.trace.record(wifi_power_save_request='unavailable')
         record_radio_state(diag.trace, interface, 'device_ready')
         with diag.trace.step('ram_runtime'):
             copy_runtime()

@@ -15,6 +15,20 @@
     - run_tmpfs_resize_enabled | default(true) | bool
   tags: [pxe, pxe_ansible_pull, lower_runtime_base, run_tmpfs_floor]
 
+- name: Pi の PXE rootfs に Wi-Fi 省電力ポリシーを配置
+  ansible.builtin.include_role:
+    name: "{{ role_path }}/../../../arm64/roles/common/rpi_wifi_power"
+    tasks_from: install
+    apply:
+      tags: [pxe, lower_runtime_base, rpi_wifi_power]
+  vars:
+    rpi_wifi_policy_root: "{{ rpi_wifi_rootfs }}"
+  loop: "{{ openwrt_gentoo_pxe_rootfs_dirs | default([openwrt_gentoo_rootfs_dir]) }}"
+  loop_control:
+    loop_var: rpi_wifi_rootfs
+  when: openwrt_gentoo_enabled | bool
+  tags: [pxe, lower_runtime_base, rpi_wifi_power]
+
 - name: Wi-Fi 起動の staging agent に iSCSI 待機時間の generator を配置
   ansible.builtin.copy:
     src: wifi-agent-storage-timeouts
