@@ -15,6 +15,17 @@
     - run_tmpfs_resize_enabled | default(true) | bool
   tags: [pxe, pxe_ansible_pull, lower_runtime_base, run_tmpfs_floor]
 
+- name: Wi-Fi 起動の staging agent に iSCSI 待機時間の generator を配置
+  ansible.builtin.copy:
+    src: wifi-agent-storage-timeouts
+    dest: "{{ item }}/usr/lib/systemd/system-generators/wifi-agent-storage-timeouts"
+    owner: root
+    group: root
+    mode: '0755'
+  loop: "{{ openwrt_gentoo_ansible_pull_rootfs_dirs | default([openwrt_gentoo_rootfs_dir]) }}"
+  when: openwrt_gentoo_enabled | bool
+  tags: [pxe, pxe_ansible_pull, lower_runtime_base]
+
 - name: Reject host enrollment credentials before writing PXE variables
   ansible.builtin.assert:
     that:

@@ -1,0 +1,25 @@
+#!/bin/sh
+# systemd runs this again when it switches from the initramfs to the NFS root.
+set -eu
+
+role=/etc/sd-netboot-role
+mount_unit=/etc/systemd/system/var-lib-rancher-k3s.mount
+[ -r "$role" ] && [ -r "$mount_unit" ] &&
+    [ -f /etc/systemd/system/wifi-agent-iscsi.service ] || exit 0
+grep -qx 'stage=stg' "$role" || exit 0
+grep -Eq '^roles=([^,]+,)*k3s_stg_agent(,[^,]+)*$' "$role" || exit 0
+
+# The target and LUN are machine-specific. Use the same path as the mount unit.
+device=$(sed -n '/^\[Mount\]$/,/^\[/{s/^What=//p;}' "$mount_unit")
+case "$device" in
+    /dev/disk/by-path/ip-*-iscsi-*-lun-*) ;;
+    *) exit 0 ;;
+esac
+unit=$(systemd-escape --path --suffix=device -- "$device")
+output=$1
+mkdir -p "$output/$unit.d"
+printf '[Unit]\nJobRunningTimeoutSec=8min\n' > "$output/$unit.d/60-wifi-boot-timeout.conf"
+for unit in iscsid.service wifi-agent-iscsi.service systemd-hwdb-update.service; do
+    mkdir -p "$output/$unit.d"
+    printf '[Service]\nTimeoutStartSec=5min\n' > "$output/$unit.d/60-wifi-boot-timeout.conf"
+done
