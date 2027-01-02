@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an isolated Pi4 SD artifact. Never write block devices or the source root."""
+"""Build an isolated Raspberry Pi SD artifact. Never write block devices or the source root."""
 import argparse
 import fcntl
 import hashlib
@@ -19,6 +19,16 @@ FILES = Path(__file__).resolve().parent
 ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$')
 KERNEL = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.+-]{0,99}$')
 EMPTY_WIFI = b'country=JP\nssid=\npassword=\n'
+
+
+BOOT_FILES = {
+    'pi3': ('bootcode.bin', 'start.elf', 'fixup.dat', 'bcm2710-rpi-3-b.dtb', 'bcm2710-rpi-3-b-plus.dtb'),
+    'pi4': ('start4.elf', 'fixup4.dat', 'bcm2711-rpi-4-b.dtb'),
+}
+WIFI_FIRMWARE = {
+    'pi3': ('brcmfmac43430-sdio.raspberrypi,3-model-b', 'brcmfmac43455-sdio.raspberrypi,3-model-b-plus'),
+    'pi4': ('brcmfmac43455-sdio.raspberrypi,4-model-b',),
+}
 
 
 def command(argv, **kwargs):
@@ -228,7 +238,8 @@ def build_initrd(args, work, manifest):
                 shutil.rmtree(destination)
             copy_plain(source,destination)
     firmware=tree/'usr/lib/firmware'
-    required=['brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.'+ext for ext in ['bin','txt','clm_blob']]
+    required=[f'brcm/{name}.{ext}' for name in WIFI_FIRMWARE[args.model]
+              for ext in ('bin', 'txt', 'clm_blob')]
     required+=['regulatory.db','regulatory.db.p7s']
     if not all((firmware/name).is_file() for name in required):
         raise ValueError('wifi_firmware_missing')
@@ -320,6 +331,7 @@ def main():
         parser.add_argument('--'+name,type=Path,required=True)
     for name in ['kernel-release','image-id','source-revision']:
         parser.add_argument('--'+name,required=True)
+    parser.add_argument('--model', choices=BOOT_FILES, default='pi4')
     parser.add_argument('--wifi-handshake', choices=('auto', 'userspace'), default='auto')
     parser.add_argument('--size-mib',type=int,default=512)
     args=parser.parse_args()
@@ -347,7 +359,7 @@ def main():
         modules=args.sysroot/'usr/lib/modules'/args.kernel_release
         if not modules.is_dir() or not (modules/'modules.dep').is_file():
             raise ValueError('exact_kernel_modules_missing')
-        manifest={'schema_version':1,'boot_protocol_version':1,'model':'pi4',
+        manifest={'schema_version':1,'boot_protocol_version':1,'model':args.model,
                   'image_id':args.image_id,'source_revision':args.source_revision,
                   'wifi_handshake':args.wifi_handshake,
                   'kernel_release':args.kernel_release,'kernel_sha256':digest(kernel),
@@ -356,18 +368,18 @@ def main():
         manifest['initramfs_unpacked_bytes']=(args.work_dir/'initramfs.cpio').stat().st_size
         boot=args.work_dir/'boot'
         boot.mkdir()
-        for name in ['kernel8.img','start4.elf','fixup4.dat','bcm2711-rpi-4-b.dtb']:
+        for name in ('kernel8.img', *BOOT_FILES[args.model]):
             copy_plain(args.tftp_dir/name,boot/name)
         if (args.tftp_dir/'overlays').is_dir():
             copy_plain(args.tftp_dir/'overlays',boot/'overlays')
         shutil.copyfile(initrd,boot/'initramfs-pxe-wifi.img')
         signature=int(hashlib.sha256(args.image_id.encode()).hexdigest()[:8],16) or 1
         manifest['partuuid']=f'{signature:08x}-01'
-        (boot/'config.txt').write_text('[all]\narm_64bit=1\nenable_uart=1\n[pi4]\nkernel=kernel8.img\ninitramfs initramfs-pxe-wifi.img followkernel\ncmdline=cmdline.txt\n[all]\n')
+        (boot/'config.txt').write_text(f'[all]\narm_64bit=1\nenable_uart=1\n[{args.model}]\nkernel=kernel8.img\ninitramfs initramfs-pxe-wifi.img followkernel\ncmdline=cmdline.txt\n[all]\n')
         (boot/'cmdline.txt').write_text(boot_cmdline(manifest['partuuid'], args.wifi_handshake))
         (boot/'wifi.conf').write_bytes(EMPTY_WIFI)
         (boot/'diagnostics').mkdir()
-        (boot/'README.txt').write_text('Pi4 Wi-Fi netboot candidate. Edit wifi.conf after writing the image.\nWPA2-Personal/CCMP, one SSID, IPv4. Values after = are literal; no quotes needed.\nOnly empty credentials are distributed. DHCP must provide root-path (17) and role (224).\nThe selected rootfs must contain the matching kernel-bundle.json; see the external rootfs-kernel-bundle.json.\nPi4 cold boot, real AP authentication and desktop/k3s acceptance still require physical testing.\nOn failure, collect diagnostics/boot-status.txt, boot-events.jsonl and boot-trace.json after power-off.\n')
+        (boot/'README.txt').write_text(f'{args.model} Wi-Fi netboot candidate. Edit wifi.conf after writing the image.\nWPA2-Personal/CCMP, one SSID, IPv4. Values after = are literal; no quotes needed.\nOnly empty credentials are distributed. DHCP must provide root-path (17) and role (224).\nThe selected rootfs must contain the matching kernel-bundle.json; see the external rootfs-kernel-bundle.json.\nCold boot, real AP authentication and desktop/k3s acceptance still require physical testing.\nOn failure, collect diagnostics/boot-status.txt, boot-events.jsonl and boot-trace.json after power-off.\n')
         manifest['files']={str(p.relative_to(boot)):digest(p) for p in sorted(boot.rglob('*')) if p.is_file() and p.name!='wifi.conf'}
         (boot/'boot-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
         (args.output_dir/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')

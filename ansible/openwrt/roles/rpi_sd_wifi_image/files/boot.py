@@ -78,7 +78,7 @@ class Diagnostics:
     def set_network(self, interface, mac):
         if not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}',interface) or not re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}',mac):
             raise BootError('diagnostic_schema_invalid')
-        self.context={'interface':interface,'wifi_mac':mac}
+        self.context.update(interface=interface, wifi_mac=mac)
 
     def event(self, stage, result='pass', reason='ok'):
         if stage not in STAGES or result not in {'pass', 'fail', 'unknown'} or reason not in REASONS:
@@ -238,6 +238,43 @@ def record_radio_state(trace, interface, phase):
     trace.flush(force=True)
 
 
+def identify_radio(diag):
+    def interfaces():
+        found=[]
+        for p in Path('/sys/class/net').glob('*'):
+            if (p/'wireless').is_dir() and (p/'device/driver').resolve().name=='brcmfmac':
+                found.append(p.name)
+        if len(found)>1:
+            raise BootError('wifi_device_ambiguous')
+        return found[0] if found else None
+    interface=wait_for(interfaces,30,'wifi_device_missing')
+    if not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}',interface):
+        raise BootError('wifi_interface_invalid')
+    mac=(Path('/sys/class/net')/interface/'address').read_text().strip()
+    atomic_write(STATE/'interface',interface)
+    atomic_write(STATE/'mac',mac)
+    diag.set_network(interface,mac)
+    return interface, mac
+
+
+def pi3_board(compatible):
+    models = {b'raspberrypi,3-model-b': '3B', b'raspberrypi,3-model-b-plus': '3B+'}
+    for value in compatible.split(b'\0'):
+        if value in models:
+            return models[value]
+    raise BootError('boot_manifest_mismatch')
+
+
+def read_wifi_settings(path, model, diag):
+    raw = read_limited(path, 4097)
+    if model == 'pi3' and raw == b'country=JP\nssid=\npassword=\n':
+        # A factory card identifies an unregistered board without joining any network.
+        run(['modprobe', 'brcmfmac'])
+        identify_radio(diag)
+        diag.event('wifi_device_ready')
+    return parse_wifi_config(raw)
+
+
 def prepare():
     global DEADLINE
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -257,14 +294,16 @@ def prepare():
     pin_mount(boot,str(device),'vfat','rw,nosuid,nodev,noexec,umask=0077')
     run(['mount','-t','vfat','-o','rw,nosuid,nodev,noexec,umask=0077',str(device),str(boot)])
     manifest = json.loads(read_limited(boot/'boot-manifest.json',1024*1024))
-    if manifest.get('partuuid') != parts[0] or manifest.get('model') != 'pi4':
+    if manifest.get('partuuid') != parts[0] or manifest.get('model') not in ('pi3', 'pi4'):
         raise BootError('boot_manifest_mismatch')
     atomic_write(STATE/'manifest.json', json.dumps(manifest))
     diag = Diagnostics(boot/'diagnostics',manifest['image_id'])
+    if manifest['model'] == 'pi3':
+        diag.context['board'] = pi3_board(Path('/proc/device-tree/compatible').read_bytes())
     diag.event('sd_detected')
     try:
         with diag.trace.step('wifi_config'):
-            config = parse_wifi_config(read_limited(boot/'wifi.conf',4097))
+            config = read_wifi_settings(boot/'wifi.conf', manifest['model'], diag)
             atomic_write(STATE/'wpa.conf',supplicant_config(config))
         with diag.trace.step('wifi_driver'):
             run(['modprobe','brcmfmac'])
@@ -272,21 +311,7 @@ def prepare():
             diag.trace.record(requested_country=config['country'])
         diag.event('config_valid')
         with diag.trace.step('wifi_device'):
-            def interfaces():
-                found=[]
-                for p in Path('/sys/class/net').glob('*'):
-                    if (p/'wireless').is_dir() and (p/'device/driver').resolve().name=='brcmfmac':
-                        found.append(p.name)
-                if len(found)>1:
-                    raise BootError('wifi_device_ambiguous')
-                return found[0] if found else None
-            interface=wait_for(interfaces,30,'wifi_device_missing')
-            if not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}',interface):
-                raise BootError('wifi_interface_invalid')
-            mac=(Path('/sys/class/net')/interface/'address').read_text().strip()
-            atomic_write(STATE/'interface',interface)
-            atomic_write(STATE/'mac',mac)
-            diag.set_network(interface,mac)
+            interface, mac = identify_radio(diag)
         diag.event('wifi_device_ready')
         record_radio_state(diag.trace, interface, 'device_ready')
         with diag.trace.step('ram_runtime'):
@@ -366,6 +391,10 @@ def root():
             atomic_write(STATE/'selection.json',json.dumps(selection))
         diag.event('root_selected')
         with diag.trace.step('nfs_mount'):
+            if manifest['model'] == 'pi3':
+                run(['modprobe', 'nfs'])
+                mac = (STATE/'mac').read_text().strip()
+                Path('/sys/module/nfs/parameters/nfs4_unique_id').write_text('pi3-' + mac.replace(':', ''))
             lower=LOWER
             lower.mkdir()
             pin_mount(lower,selection['server']+':'+selection['path'],'nfs4','ro,vers=4.2,proto=tcp,hard')

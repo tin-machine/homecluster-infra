@@ -1,5 +1,5 @@
 ---
-- name: Build an isolated Pi4 SD Wi-Fi netboot candidate
+- name: Build an isolated Raspberry Pi SD Wi-Fi netboot candidate
   hosts: rpi_sd_image_builders
   gather_facts: false
   become: true

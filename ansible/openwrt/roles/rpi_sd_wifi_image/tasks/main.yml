@@ -10,10 +10,11 @@
       - rpi_sd_wifi_image_id is match('^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$')
       - rpi_sd_wifi_kernel_release is match('^[A-Za-z0-9][A-Za-z0-9_.+-]{0,99}$')
       - rpi_sd_wifi_source_revision is match('^[0-9a-f]{40}$')
+      - rpi_sd_wifi_model in ['pi3', 'pi4']
       - rpi_sd_wifi_handshake in ['auto', 'userspace']
       - rpi_sd_wifi_size_mib | int >= 256
       - rpi_sd_wifi_size_mib | int <= 4096
-    fail_msg: Explicit source, output, identity and opt-in are required for the isolated Pi4 image build.
+    fail_msg: Explicit source, output, identity and opt-in are required for the isolated Raspberry Pi image build.
 
 - name: Require build tools without installing packages on the shared host
   ansible.builtin.command:
@@ -59,7 +60,7 @@
     dest: "{{ rpi_sd_wifi_work_root }}/source/{{ rpi_sd_wifi_source_revision }}/"
     extra_opts: [--strip-components=5]
 
-- name: Build and verify the Pi4 Wi-Fi image in a durable remote job
+- name: Build and verify the Wi-Fi SD image in a durable remote job
   ansible.builtin.command:
     argv:
       - python3
@@ -78,6 +79,8 @@
       - "{{ rpi_sd_wifi_kernel_release }}"
       - --source-revision
       - "{{ rpi_sd_wifi_source_revision }}"
+      - --model
+      - "{{ rpi_sd_wifi_model }}"
       - --wifi-handshake
       - "{{ rpi_sd_wifi_handshake }}"
       - --size-mib
