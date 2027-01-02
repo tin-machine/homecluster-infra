@@ -12,6 +12,30 @@ Pi4のkernel、modules、DTB、start4/fixup4、Wi-Fi firmwareを同じreleaseか
 sysrootはread-onlyでmountする。sysroot内にはPython 3.14、wpa_supplicant、wpa_cli、iw、
 systemd-networkd/networkctl、mount.nfs4が必要。networkctlのDHCP JSONはsystemd 261形式を使う。
 
+### Pi 3B・3B+・4B・5B を同じイメージで起動する
+
+共通モードは各世代の読み取り専用 sysroot、対応する kernel release、起動ファイルをまとめて指定する。
+次の指定と下記の共通の work / output / image ID / source revision を組み合わせる。
+
+```yaml
+rpi_sd_wifi_model: universal
+rpi_sd_wifi_model_inputs:
+  pi3: {sysroot: /srv/pi34/root-ro, tftp_dir: /srv/pi3/boot, kernel_release: 6.18.71-v8+}
+  pi4: {sysroot: /srv/pi34/root-ro, tftp_dir: /srv/pi4/boot, kernel_release: 6.18.71-v8+}
+  pi5: {sysroot: /srv/pi5/root-ro, tftp_dir: /srv/pi5/boot, kernel_release: 6.18.36-v8-homecluster+}
+```
+
+ファームウェアが機種別ディレクトリから kernel、initramfs、cmdline を選ぶ。
+initramfs は Device Tree の compatible、実行中のカーネル、カードの PARTUUID を照合する。
+3 世代とも Wi-Fi の鍵交換には wpa_supplicant を使う。機体の Wi-Fi MAC を DHCP と NFSv4 の機体識別に使う。
+対応する NFS root に各 `rootfs-kernel-bundle-pi{3,4,5}.json` を `/usr/lib/sd-netboot/kernel-bundle.json` として配置する。
+
+書き込み後、全機種で使える 2.4 GHz の AP を `wifi.conf` に設定する。
+任意の `wifi-5g.conf` を設定すると、3B+・4B・5B はそちらを選ぶ。接続先の選択は起動時に一度行う。
+どちらも空で初回起動すれば機種と無線 MAC を SD に記録できる。
+
+### 機種別イメージ
+
 Pi 3B・3B+ の共通カードは `rpi_sd_wifi_model: pi3` を指定する（既定は `pi4`）。
 同世代の `kernel8.img`、`bootcode.bin`、`start.elf`、`fixup.dat`、両方の BCM2710 DTB と
 各機種の BCM43430 / BCM43455 無線 firmware を使う。配布直後の空の `wifi.conf` で最初に

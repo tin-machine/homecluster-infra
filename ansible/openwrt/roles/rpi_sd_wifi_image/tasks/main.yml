@@ -3,14 +3,14 @@
   ansible.builtin.assert:
     that:
       - rpi_sd_wifi_build_enabled | bool
-      - rpi_sd_wifi_sysroot is match('^/.+')
-      - rpi_sd_wifi_tftp_dir is match('^/.+')
+      - rpi_sd_wifi_model == 'universal' or rpi_sd_wifi_sysroot is match('^/.+')
+      - rpi_sd_wifi_model == 'universal' or rpi_sd_wifi_tftp_dir is match('^/.+')
       - rpi_sd_wifi_work_root is match('^/.+')
       - rpi_sd_wifi_output_root is match('^/.+')
       - rpi_sd_wifi_image_id is match('^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$')
-      - rpi_sd_wifi_kernel_release is match('^[A-Za-z0-9][A-Za-z0-9_.+-]{0,99}$')
+      - rpi_sd_wifi_model == 'universal' or rpi_sd_wifi_kernel_release is match('^[A-Za-z0-9][A-Za-z0-9_.+-]{0,99}$')
       - rpi_sd_wifi_source_revision is match('^[0-9a-f]{40}$')
-      - rpi_sd_wifi_model in ['pi3', 'pi4', 'pi5']
+      - rpi_sd_wifi_model in ['pi3', 'pi4', 'pi5', 'universal']
       - rpi_sd_wifi_handshake in ['auto', 'userspace']
       - rpi_sd_wifi_size_mib | int >= 256
       - rpi_sd_wifi_size_mib | int <= 4096
@@ -60,31 +60,24 @@
     dest: "{{ rpi_sd_wifi_work_root }}/source/{{ rpi_sd_wifi_source_revision }}/"
     extra_opts: [--strip-components=5]
 
+- name: Select boot inputs for the requested image
+  ansible.builtin.set_fact:
+    rpi_sd_wifi_payload_argv: >-
+      {{ ['build_universal.py', '--model-inputs', rpi_sd_wifi_model_inputs | to_json]
+         if rpi_sd_wifi_model == 'universal' else
+         ['build_image.py', '--sysroot', rpi_sd_wifi_sysroot, '--tftp-dir', rpi_sd_wifi_tftp_dir,
+          '--kernel-release', rpi_sd_wifi_kernel_release, '--model', rpi_sd_wifi_model,
+          '--wifi-handshake', rpi_sd_wifi_handshake] }}
+
 - name: Build and verify the Wi-Fi SD image in a durable remote job
   ansible.builtin.command:
-    argv:
-      - python3
-      - "{{ rpi_sd_wifi_work_root }}/source/{{ rpi_sd_wifi_source_revision }}/build_image.py"
-      - --sysroot
-      - "{{ rpi_sd_wifi_sysroot }}"
-      - --tftp-dir
-      - "{{ rpi_sd_wifi_tftp_dir }}"
-      - --work-dir
-      - "{{ rpi_sd_wifi_work_root }}/runs/{{ rpi_sd_wifi_image_id }}"
-      - --output-dir
-      - "{{ rpi_sd_wifi_output_root }}/{{ rpi_sd_wifi_image_id }}"
-      - --image-id
-      - "{{ rpi_sd_wifi_image_id }}"
-      - --kernel-release
-      - "{{ rpi_sd_wifi_kernel_release }}"
-      - --source-revision
-      - "{{ rpi_sd_wifi_source_revision }}"
-      - --model
-      - "{{ rpi_sd_wifi_model }}"
-      - --wifi-handshake
-      - "{{ rpi_sd_wifi_handshake }}"
-      - --size-mib
-      - "{{ rpi_sd_wifi_size_mib | string }}"
+    argv: >-
+      {{ ['python3', rpi_sd_wifi_work_root ~ '/source/' ~ rpi_sd_wifi_source_revision ~ '/' ~ rpi_sd_wifi_payload_argv[0]]
+         + rpi_sd_wifi_payload_argv[1:]
+         + ['--work-dir', rpi_sd_wifi_work_root ~ '/runs/' ~ rpi_sd_wifi_image_id,
+            '--output-dir', rpi_sd_wifi_output_root ~ '/' ~ rpi_sd_wifi_image_id,
+            '--image-id', rpi_sd_wifi_image_id, '--source-revision', rpi_sd_wifi_source_revision,
+            '--size-mib', rpi_sd_wifi_size_mib | string] }}
   async: "{{ rpi_sd_wifi_build_timeout | int }}"
   poll: 15
   register: rpi_sd_wifi_build_result
