@@ -22,15 +22,20 @@ def model_sources(inputs):
     sources = {}
     for model in build.BOOT_FILES:
         values = inputs[model]
-        if not isinstance(values, dict) or set(values) != {'sysroot', 'tftp_dir', 'kernel_release'}:
+        required = {'sysroot', 'tftp_dir', 'kernel_release'}
+        optional = {'trusted_firmware'} if model == 'pi4' else set()
+        if not isinstance(values, dict) or not required <= values.keys() <= required | optional:
             raise ValueError('invalid_model_input_fields')
         if not build.KERNEL.fullmatch(values['kernel_release']):
             raise ValueError('invalid_kernel_release')
         paths = [Path(values[key]) for key in ('sysroot', 'tftp_dir')]
         if not all(path.is_absolute() and path.is_dir() for path in paths):
             raise ValueError('absolute_source_directories_required')
+        build.check_dracut_sysroot(paths[0], model)
         sources[model] = SimpleNamespace(model=model, sysroot=paths[0].resolve(),
                                          tftp_dir=paths[1].resolve(), kernel_release=values['kernel_release'])
+        if 'trusted_firmware' in values:
+            sources[model].trusted_firmware = values['trusted_firmware']
     return sources
 
 
@@ -42,11 +47,39 @@ def install_firmware(source, destination):
         build.copy_plain(source, destination)
 
 
-def config_text():
+def install_pi4_bl31(spec, destination):
+    if not isinstance(spec, dict) or set(spec) != {'path', 'sha256', 'revision'}:
+        raise ValueError('invalid_pi4_bl31_spec')
+    if not all(isinstance(v, str) for v in spec.values()):
+        raise ValueError('invalid_pi4_bl31_spec')
+    source = Path(spec['path'])
+    if (not source.is_absolute() or not source.is_file()
+            or not re.fullmatch('[0-9a-f]{64}', spec['sha256'])
+            or not re.fullmatch('[0-9a-f]{40}', spec['revision'])):
+        raise ValueError('invalid_pi4_bl31_spec')
+    binary = source.read_bytes()
+    # VideoCore fills in the DTB and kernel addresses at boot.
+    if len(binary) <= 4096 or binary[0xf0:0x100] != bytes.fromhex('0b57fe5a' + '00' * 12):
+        raise ValueError('invalid_pi4_armstub_header')
+    if hashlib.sha256(binary).hexdigest() != spec['sha256']:
+        raise ValueError('pi4_bl31_digest_mismatch')
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(binary)
+    return {'revision': spec['revision'], 'sha256': spec['sha256'], 'file': 'pi4/bl31.bin'}
+
+
+def config_text(pi4_psci=False):
     lines = ['[all]', 'arm_64bit=1', 'enable_uart=1']
     for model in build.BOOT_FILES:
-        lines.extend([f'[{model}]', f'kernel={model}/kernel8.img',
-                      f'initramfs {model}/initramfs.img followkernel', f'cmdline={model}/cmdline.txt'])
+        lines.extend([f'[{model}]', f'kernel={model}/kernel8.img'])
+        if model == 'pi4' and pi4_psci:
+            # BL31 grows the firmware DT in place before starting Linux.
+            lines.extend(['enable_gic=1', 'armstub=pi4/bl31.bin',
+                          'device_tree_address=0x08000000', 'device_tree_end=0x08100000'])
+            initrd_address = '0x10000000'
+        else:
+            initrd_address = 'followkernel'
+        lines.extend([f'initramfs {model}/initramfs.img {initrd_address}', f'cmdline={model}/cmdline.txt'])
         if model == 'pi5':
             lines.extend(['device_tree=bcm2712-rpi-5-b.dtb', 'dtparam=pciex1'])
     return '\n'.join([*lines, '[all]', ''])
@@ -81,7 +114,11 @@ def assemble(args, sources):
         build.copy_plain(initrd, boot / model / 'initramfs.img')
         cmdline = build.boot_cmdline(partuuid, src.wifi_handshake).rstrip()
         (boot / model / 'cmdline.txt').write_text(f'{cmdline} sd_netboot.model={model}\n')
-    (boot / 'config.txt').write_text(config_text())
+    pi4_psci = hasattr(sources['pi4'], 'trusted_firmware')
+    if pi4_psci:
+        manifest['models']['pi4']['trusted_firmware'] = install_pi4_bl31(
+            sources['pi4'].trusted_firmware, boot / 'pi4/bl31.bin')
+    (boot / 'config.txt').write_text(config_text(pi4_psci))
     for name in WIFI_FILES:
         (boot / name).write_bytes(build.EMPTY_WIFI)
     (boot / 'diagnostics').mkdir()

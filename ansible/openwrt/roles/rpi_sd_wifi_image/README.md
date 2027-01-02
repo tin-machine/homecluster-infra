@@ -8,6 +8,8 @@ Ansibleは指定したARM64 builder上でdracut、FAT組立て、最終圧縮と
 
 builderにはPython 3.14、dracut、cpio、kmod、gzip、xz、mtools、util-linuxが必要。
 対象と同じARM64 userspaceを実行できるLinux hostを使う。
+各機種の `sysroot` は同じカーネル世代の**ビルド用** NFS root を読み取り専用でマウントする。
+`dracut --sysroot` は対象の `usr/lib/dracut/dracut-functions.sh` を読み込む。実機が DHCP で選ぶ軽量な稼働用 root は kernel/modules マーカーの照合に使う。すべての入力 sysroot を組み立て前に検査する。
 Pi4のkernel、modules、DTB、start4/fixup4、Wi-Fi firmwareを同じreleaseから準備し、
 sysrootはread-onlyでmountする。sysroot内にはPython 3.14、wpa_supplicant、wpa_cli、iw、
 systemd-networkd/networkctl、mount.nfs4が必要。networkctlのDHCP JSONはsystemd 261形式を使う。
@@ -153,3 +155,17 @@ PYTHONDONTWRITEBYTECODE=1 python3 scripts/ansible/test_sd_wifi_image.py
 source fixture・ARM64 binary/chroot検査・完成イメージ検査を通しても、Pi4のSDIO、firmware、
 実AP認証、lease更新、NFS維持、shutdown、k3s/desktopの実機受入を代替しない。
 物理検証は必要なserver設定と候補版が揃ってからまとめて行う。
+
+### Pi 4B で PSCI を試す共通カード
+
+ARM64 builder で [TF-A の Pi 4B 修正](https://github.com/TrustedFirmware-A/trusted-firmware-a/commit/e290b85b6ffd9af10b1e0df606cb2516109384aa) を含む revision を固定し、TF-A の checkout で BL31 を生成する。
+
+```sh
+LC_ALL=C make -j3 PLAT=rpi4 CROSS_COMPILE="$(gcc -dumpmachine)-" DEBUG=0 bl31
+sha256sum build/rpi4/release/bl31.bin
+git rev-parse HEAD
+```
+
+共通生成の `rpi_sd_wifi_model_inputs.pi4.trusted_firmware` に `path`（builder 上の BL31 の絶対パス）、`sha256`、`revision`（TF-A の完全なコミット ID）を指定する。生成時に armstub ヘッダーと SHA-256 を照合し、Pi 4 の設定に `enable_gic=1` と `armstub=pi4/bl31.bin` を追加する。オプションを省略すると従来の起動方式になる。カーネルと NFS root の世代は従来どおり照合する。実機では起動中の DT の PSCI と CPU の停止・復帰を確認する。二段起動には別途 kexec 対応の第1カーネルが必要。
+
+Pi 4 の PSCI 構成では、TF-A が DTB を展開する 1 MiB を 128 MiB の位置に確保し、initramfs を 256 MiB の位置にロードする。GPU firmware の自動配置では DTB と initramfs が隣接し得る。同じ TF-A の DT 更新処理で initramfs の gzip ヘッダーまで書き換わるケースを確認した。

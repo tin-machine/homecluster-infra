@@ -79,6 +79,12 @@ def source_is_readonly(path):
         raise ValueError('sysroot_must_be_mounted_readonly')
 
 
+def check_dracut_sysroot(root, model):
+    functions = root / 'usr/lib/dracut/dracut-functions.sh'
+    if not functions.is_file() or not functions.stat().st_size:
+        raise ValueError(f'{model}: build sysroot missing {functions}')
+
+
 def assert_dracut_log_ok(data):
     if re.search(rb'dracut\[E\]|dracut-install: Failed',data):
         raise ValueError('dracut_reported_error_despite_exit_code')
@@ -212,6 +218,8 @@ def build_initrd(args, work, manifest):
              '--add-drivers',drivers,'--install',' '.join(binaries+extensions),
              '--tmpdir',work,'--logfile',work/'dracut.log',base])
     assert_dracut_log_ok(Path(LOG).read_bytes())
+    if not base.is_file() or not base.stat().st_size:
+        raise ValueError(f'{args.model}: dracut produced no initramfs')
     tree.mkdir()
     for offset in cpio_archive_offsets(base):
         with open(base,'rb') as stream:
@@ -390,6 +398,7 @@ def main():
             parser.error('all paths must be absolute')
         setattr(args,name,path.resolve())
     source_is_readonly(args.sysroot)
+    check_dracut_sysroot(args.sysroot, args.model)
     if args.work_dir.exists() or args.output_dir.exists():
         parser.error('work and output paths must be new')
     for path in [args.work_dir,args.output_dir]:

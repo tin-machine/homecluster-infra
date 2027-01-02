@@ -156,6 +156,54 @@ class UniversalImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'conflicting_shared_firmware'):
                 build_universal.install_firmware(source, dest)
 
+    def test_pi4_psci_is_scoped_and_requires_the_expected_firmware(self):
+        normal = build_universal.config_text()
+        config = build_universal.config_text(pi4_psci=True)
+        before, tail = normal.split('[pi4]\n')
+        _, after = tail.split('[pi5]\n')
+        self.assertTrue(config.startswith(before + '[pi4]\n'))
+        self.assertTrue(config.endswith('[pi5]\n' + after))
+        section = config.split('[pi4]\n')[1].split('[pi5]\n')[0].splitlines()
+        self.assertIn('armstub=pi4/bl31.bin', section)
+        self.assertIn('enable_gic=1', section)
+        values = dict(line.split('=', 1) for line in section if '=' in line)
+        start = int(values['device_tree_address'], 0)
+        end = int(values['device_tree_end'], 0)
+        initrd, = [line.split() for line in section if line.startswith('initramfs ')]
+        self.assertEqual(initrd[:2], ['initramfs', 'pi4/initramfs.img'])
+        self.assertEqual(end - start, 1 << 20)
+        self.assertGreaterEqual(int(initrd[2], 0), end)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'bl31.bin'
+            target = Path(directory) / 'boot/pi4/bl31.bin'
+            binary = bytearray(8192)
+            struct.pack_into('<I', binary, 0xf0, 0x5afe570b)
+            source.write_bytes(binary)
+            spec = dict(path=str(source), sha256=hashlib.sha256(binary).hexdigest(), revision='a' * 40)
+            metadata = build_universal.install_pi4_bl31(spec, target)
+            self.assertEqual(target.read_bytes(), binary)
+            self.assertEqual(metadata['sha256'], spec['sha256'])
+            with self.assertRaisesRegex(ValueError, 'digest_mismatch'):
+                build_universal.install_pi4_bl31(dict(spec, sha256='0' * 64), target)
+            source.write_bytes(bytes(8192))
+            with self.assertRaisesRegex(ValueError, 'armstub_header'):
+                build_universal.install_pi4_bl31(spec, target)
+
+    def test_runtime_root_rejected_before_building_any_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            roots = {m: Path(directory) / m for m in build_image.BOOT_FILES}
+            inputs = {}
+            for model, root in roots.items():
+                script = root / 'usr/lib/dracut/dracut-functions.sh'
+                script.parent.mkdir(parents=True)
+                if model != 'pi5':
+                    script.write_text('# builder input\n')
+                inputs[model] = dict(sysroot=str(root), tftp_dir=str(root), kernel_release='6.18')
+            with self.assertRaisesRegex(ValueError, 'pi5: build sysroot missing .*dracut-functions'):
+                build_universal.model_sources(inputs)
+            (roots['pi5'] / 'usr/lib/dracut/dracut-functions.sh').write_text('# builder input\n')
+            self.assertEqual(set(build_universal.model_sources(inputs)), set(roots))
+
     def test_model_filters_select_matching_files(self):
         config = build_universal.config_text()
         for model in build_image.BOOT_FILES:
