@@ -31,6 +31,7 @@ def model_sources(inputs):
         paths = [Path(values[key]) for key in ('sysroot', 'tftp_dir')]
         if not all(path.is_absolute() and path.is_dir() for path in paths):
             raise ValueError('absolute_source_directories_required')
+        build.check_dracut_sysroot(paths[0], model)
         sources[model] = SimpleNamespace(model=model, sysroot=paths[0].resolve(),
                                          tftp_dir=paths[1].resolve(), kernel_release=values['kernel_release'])
         if 'trusted_firmware' in values:

@@ -178,6 +178,21 @@ class UniversalImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'armstub_header'):
                 build_universal.install_pi4_bl31(spec, target)
 
+    def test_runtime_root_rejected_before_building_any_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            roots = {m: Path(directory) / m for m in build_image.BOOT_FILES}
+            inputs = {}
+            for model, root in roots.items():
+                script = root / 'usr/lib/dracut/dracut-functions.sh'
+                script.parent.mkdir(parents=True)
+                if model != 'pi5':
+                    script.write_text('# builder input\n')
+                inputs[model] = dict(sysroot=str(root), tftp_dir=str(root), kernel_release='6.18')
+            with self.assertRaisesRegex(ValueError, 'pi5: build sysroot missing .*dracut-functions'):
+                build_universal.model_sources(inputs)
+            (roots['pi5'] / 'usr/lib/dracut/dracut-functions.sh').write_text('# builder input\n')
+            self.assertEqual(set(build_universal.model_sources(inputs)), set(roots))
+
     def test_model_filters_select_matching_files(self):
         config = build_universal.config_text()
         for model in build_image.BOOT_FILES:

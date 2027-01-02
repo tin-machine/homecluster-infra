@@ -8,6 +8,8 @@ Ansibleは指定したARM64 builder上でdracut、FAT組立て、最終圧縮と
 
 builderにはPython 3.14、dracut、cpio、kmod、gzip、xz、mtools、util-linuxが必要。
 対象と同じARM64 userspaceを実行できるLinux hostを使う。
+各機種の `sysroot` は同じカーネル世代の**ビルド用** NFS root を読み取り専用でマウントする。
+`dracut --sysroot` は対象の `usr/lib/dracut/dracut-functions.sh` を読み込む。実機が DHCP で選ぶ軽量な稼働用 root は kernel/modules マーカーの照合に使う。すべての入力 sysroot を組み立て前に検査する。
 Pi4のkernel、modules、DTB、start4/fixup4、Wi-Fi firmwareを同じreleaseから準備し、
 sysrootはread-onlyでmountする。sysroot内にはPython 3.14、wpa_supplicant、wpa_cli、iw、
 systemd-networkd/networkctl、mount.nfs4が必要。networkctlのDHCP JSONはsystemd 261形式を使う。
