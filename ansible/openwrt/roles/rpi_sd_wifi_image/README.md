@@ -153,3 +153,15 @@ PYTHONDONTWRITEBYTECODE=1 python3 scripts/ansible/test_sd_wifi_image.py
 source fixture・ARM64 binary/chroot検査・完成イメージ検査を通しても、Pi4のSDIO、firmware、
 実AP認証、lease更新、NFS維持、shutdown、k3s/desktopの実機受入を代替しない。
 物理検証は必要なserver設定と候補版が揃ってからまとめて行う。
+
+### Pi 4B で PSCI を試す共通カード
+
+ARM64 builder で [TF-A の Pi 4B 修正](https://github.com/TrustedFirmware-A/trusted-firmware-a/commit/e290b85b6ffd9af10b1e0df606cb2516109384aa) を含む revision を固定し、TF-A の checkout で BL31 を生成する。
+
+```sh
+LC_ALL=C make -j3 PLAT=rpi4 CROSS_COMPILE="$(gcc -dumpmachine)-" DEBUG=0 bl31
+sha256sum build/rpi4/release/bl31.bin
+git rev-parse HEAD
+```
+
+共通生成の `rpi_sd_wifi_model_inputs.pi4.trusted_firmware` に `path`（builder 上の BL31 の絶対パス）、`sha256`、`revision`（TF-A の完全なコミット ID）を指定する。生成時に armstub ヘッダーと SHA-256 を照合し、Pi 4 の設定に `enable_gic=1` と `armstub=pi4/bl31.bin` を追加する。オプションを省略すると従来の起動方式になる。カーネルと NFS root の世代は従来どおり照合する。実機では起動中の DT の PSCI と CPU の停止・復帰を確認する。二段起動には別途 kexec 対応の第1カーネルが必要。

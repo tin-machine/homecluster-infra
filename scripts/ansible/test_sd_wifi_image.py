@@ -156,6 +156,28 @@ class UniversalImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'conflicting_shared_firmware'):
                 build_universal.install_firmware(source, dest)
 
+    def test_pi4_psci_is_scoped_and_requires_the_expected_firmware(self):
+        normal = build_universal.config_text()
+        config = build_universal.config_text(pi4_psci=True)
+        settings = 'enable_gic=1\narmstub=pi4/bl31.bin\n'
+        self.assertEqual(config.replace(settings, ''), normal)
+        self.assertIn(settings, config.split('[pi4]\n')[1].split('[', 1)[0])
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'bl31.bin'
+            target = Path(directory) / 'boot/pi4/bl31.bin'
+            binary = bytearray(8192)
+            struct.pack_into('<I', binary, 0xf0, 0x5afe570b)
+            source.write_bytes(binary)
+            spec = dict(path=str(source), sha256=hashlib.sha256(binary).hexdigest(), revision='a' * 40)
+            metadata = build_universal.install_pi4_bl31(spec, target)
+            self.assertEqual(target.read_bytes(), binary)
+            self.assertEqual(metadata['sha256'], spec['sha256'])
+            with self.assertRaisesRegex(ValueError, 'digest_mismatch'):
+                build_universal.install_pi4_bl31(dict(spec, sha256='0' * 64), target)
+            source.write_bytes(bytes(8192))
+            with self.assertRaisesRegex(ValueError, 'armstub_header'):
+                build_universal.install_pi4_bl31(spec, target)
+
     def test_model_filters_select_matching_files(self):
         config = build_universal.config_text()
         for model in build_image.BOOT_FILES:
