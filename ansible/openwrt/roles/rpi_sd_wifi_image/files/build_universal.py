@@ -71,10 +71,15 @@ def install_pi4_bl31(spec, destination):
 def config_text(pi4_psci=False):
     lines = ['[all]', 'arm_64bit=1', 'enable_uart=1']
     for model in build.BOOT_FILES:
-        lines.extend([f'[{model}]', f'kernel={model}/kernel8.img',
-                      f'initramfs {model}/initramfs.img followkernel', f'cmdline={model}/cmdline.txt'])
+        lines.extend([f'[{model}]', f'kernel={model}/kernel8.img'])
         if model == 'pi4' and pi4_psci:
-            lines.extend(['enable_gic=1', 'armstub=pi4/bl31.bin'])
+            # BL31 grows the firmware DT in place before starting Linux.
+            lines.extend(['enable_gic=1', 'armstub=pi4/bl31.bin',
+                          'device_tree_address=0x08000000', 'device_tree_end=0x08100000'])
+            initrd_address = '0x10000000'
+        else:
+            initrd_address = 'followkernel'
+        lines.extend([f'initramfs {model}/initramfs.img {initrd_address}', f'cmdline={model}/cmdline.txt'])
         if model == 'pi5':
             lines.extend(['device_tree=bcm2712-rpi-5-b.dtb', 'dtparam=pciex1'])
     return '\n'.join([*lines, '[all]', ''])

@@ -159,9 +159,20 @@ class UniversalImageTests(unittest.TestCase):
     def test_pi4_psci_is_scoped_and_requires_the_expected_firmware(self):
         normal = build_universal.config_text()
         config = build_universal.config_text(pi4_psci=True)
-        settings = 'enable_gic=1\narmstub=pi4/bl31.bin\n'
-        self.assertEqual(config.replace(settings, ''), normal)
-        self.assertIn(settings, config.split('[pi4]\n')[1].split('[', 1)[0])
+        before, tail = normal.split('[pi4]\n')
+        _, after = tail.split('[pi5]\n')
+        self.assertTrue(config.startswith(before + '[pi4]\n'))
+        self.assertTrue(config.endswith('[pi5]\n' + after))
+        section = config.split('[pi4]\n')[1].split('[pi5]\n')[0].splitlines()
+        self.assertIn('armstub=pi4/bl31.bin', section)
+        self.assertIn('enable_gic=1', section)
+        values = dict(line.split('=', 1) for line in section if '=' in line)
+        start = int(values['device_tree_address'], 0)
+        end = int(values['device_tree_end'], 0)
+        initrd, = [line.split() for line in section if line.startswith('initramfs ')]
+        self.assertEqual(initrd[:2], ['initramfs', 'pi4/initramfs.img'])
+        self.assertEqual(end - start, 1 << 20)
+        self.assertGreaterEqual(int(initrd[2], 0), end)
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'bl31.bin'
             target = Path(directory) / 'boot/pi4/bl31.bin'

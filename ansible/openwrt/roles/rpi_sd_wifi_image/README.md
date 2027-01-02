@@ -167,3 +167,5 @@ git rev-parse HEAD
 ```
 
 共通生成の `rpi_sd_wifi_model_inputs.pi4.trusted_firmware` に `path`（builder 上の BL31 の絶対パス）、`sha256`、`revision`（TF-A の完全なコミット ID）を指定する。生成時に armstub ヘッダーと SHA-256 を照合し、Pi 4 の設定に `enable_gic=1` と `armstub=pi4/bl31.bin` を追加する。オプションを省略すると従来の起動方式になる。カーネルと NFS root の世代は従来どおり照合する。実機では起動中の DT の PSCI と CPU の停止・復帰を確認する。二段起動には別途 kexec 対応の第1カーネルが必要。
+
+Pi 4 の PSCI 構成では、TF-A が DTB を展開する 1 MiB を 128 MiB の位置に確保し、initramfs を 256 MiB の位置にロードする。GPU firmware の自動配置では DTB と initramfs が隣接し得る。同じ TF-A の DT 更新処理で initramfs の gzip ヘッダーまで書き換わるケースを確認した。
