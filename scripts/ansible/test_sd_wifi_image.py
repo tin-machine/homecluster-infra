@@ -24,6 +24,7 @@ FILES=ROOT/'ansible/openwrt/roles/rpi_sd_wifi_image/files'
 sys.path.insert(0,str(FILES))
 import boot
 import build_image
+import build_universal
 import boot_trace
 import wifi_config
 
@@ -102,6 +103,67 @@ class LeaseTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(boot.BootError):
                     boot.select_root(value)
+
+
+class UniversalImageTests(unittest.TestCase):
+    def setUp(self):
+        self.profile = dict(kernel_release='test+', kernel_sha256='a'*64, modules_sha256='b'*64,
+                            boot_protocol_version=1)
+        self.header = dict(schema_version=2, model='universal', image_id='test', partuuid='11111111-01',
+                           models={model: dict(self.profile) for model in build_image.BOOT_FILES})
+
+    def select(self, model, compatible, **overrides):
+        args = dict(header=self.header, partuuid='11111111-01', model_args=[model],
+                    compatible=compatible, kernel_release='test+')
+        return boot.select_boot_manifest(**dict(args, **overrides))
+
+    def test_all_boards_and_profiles(self):
+        boards = [('pi3','3-model-b','3B'), ('pi3','3-model-b-plus','3B+'),
+                  ('pi4','4-model-b','4B'), ('pi5','5-model-b','5B')]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for model, compatible, expected in boards:
+                with self.subTest(board=expected):
+                    profile, board = self.select(model, ('raspberrypi,'+compatible).encode()+b'\x00brcm,soc\x00')
+                    self.assertEqual((profile['model'], profile['universal'], board), (model, True, expected))
+                    preferred = root / 'wifi-5g.conf'
+                    preferred.write_bytes(build_image.EMPTY_WIFI)
+                    self.assertEqual(boot.wifi_profile_path(root, board, True), root / 'wifi.conf')
+                    preferred.write_bytes(b'country=JP\nssid=lab\npassword=test-only\n')
+                    self.assertEqual(boot.wifi_profile_path(root, board, True),
+                                     root / 'wifi.conf' if board=='3B' else preferred)
+
+    def test_wrong_payload_never_selects_a_root(self):
+        compatible = b'raspberrypi,4-model-b'
+        for overrides in [{'model_args':[]}, {'model_args':['pi4','pi4']}, {'partuuid':'other'},
+                          {'model_args':['pi3']}, {'kernel_release':'other'},
+                          {'header':dict(self.header, models={})},
+                          {'header':dict(self.header, schema_version=1)}]:
+            with self.subTest(overrides=overrides), self.assertRaises(boot.BootError):
+                self.select('pi4', compatible, **overrides)
+        del self.header['models']['pi4']['modules_sha256']
+        with self.assertRaises(boot.BootError):
+            self.select('pi4', compatible)
+
+    def test_shared_firmware_requires_identical_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source'
+            dest = Path(directory) / 'boot/overlay_map.dtb'
+            source.write_bytes(b'a')
+            build_universal.install_firmware(source, dest)
+            build_universal.install_firmware(source, dest)
+            source.write_bytes(b'b')
+            with self.assertRaisesRegex(ValueError, 'conflicting_shared_firmware'):
+                build_universal.install_firmware(source, dest)
+
+    def test_model_filters_select_matching_files(self):
+        config = build_universal.config_text()
+        for model in build_image.BOOT_FILES:
+            section = config.split(f'[{model}]\n', 1)[1].split('[', 1)[0]
+            self.assertIn(f'kernel={model}/kernel8.img\n', section)
+            self.assertIn(f'initramfs {model}/initramfs.img followkernel\n', section)
+            self.assertIn(f'cmdline={model}/cmdline.txt\n', section)
+            self.assertEqual('device_tree=' in section, model=='pi5')
 
 
 class BootContracts(unittest.TestCase):

@@ -295,7 +295,7 @@ def build_initrd(args, work, manifest):
     return output
 
 
-def verify_image(image, output, manifest):
+def verify_image(image, output, manifest, wifi_files=('wifi.conf',)):
     with open(image,'rb') as f:
         header=f.read(512)
     if header[510:512]!=b'\x55\xaa' or struct.unpack_from('<I',header,454)[0]!=2048:
@@ -308,9 +308,10 @@ def verify_image(image, output, manifest):
             command(['mcopy','-i',str(image)+'@@1048576','::/'+name,destination])
             if digest(destination)!=expected:
                 raise ValueError('image_file_checksum_mismatch')
-        command(['mcopy','-i',str(image)+'@@1048576','::/wifi.conf',directory/'wifi.conf'])
-        if (directory/'wifi.conf').read_bytes()!=EMPTY_WIFI:
-            raise ValueError('image_credentials_not_empty')
+        for name in wifi_files:
+            command(['mcopy','-i',str(image)+'@@1048576','::/'+name,directory/name])
+            if (directory/name).read_bytes()!=EMPTY_WIFI:
+                raise ValueError('image_credentials_not_empty')
         command(['mcopy','-i',str(image)+'@@1048576','::/boot-manifest.json',directory/'manifest.json'])
         if json.loads((directory/'manifest.json').read_text())!=manifest:
             raise ValueError('image_manifest_mismatch')
@@ -324,6 +325,50 @@ def boot_cmdline(partuuid, wifi_handshake):
         # Bit 13 of the Pi 4 driver's feature list is the firmware supplicant.
         cmdline += ' brcmfmac.feature_disable=0x2000'
     return cmdline + '\n'
+
+
+def build_kernel_payload(args, work):
+    kernel=args.tftp_dir/'kernel8.img'
+    modules=args.sysroot/'usr/lib/modules'/args.kernel_release
+    if not modules.is_dir() or not (modules/'modules.dep').is_file():
+        raise ValueError('exact_kernel_modules_missing')
+    manifest={'schema_version':1,'boot_protocol_version':1,'model':args.model,
+              'image_id':args.image_id,'source_revision':args.source_revision,
+              'wifi_handshake':args.wifi_handshake,
+              'kernel_release':args.kernel_release,'kernel_sha256':digest(kernel),
+              'modules_sha256':tree_digest(modules)}
+    initrd=build_initrd(args,work,manifest)
+    manifest['initramfs_unpacked_bytes']=(work/'initramfs.cpio').stat().st_size
+    return manifest,initrd
+
+
+def write_release(args, boot, manifest, signature, started, wifi_files=('wifi.conf',)):
+    image=args.work_dir/(args.image_id+'.img')
+    mbr(image,args.size_mib,signature)
+    command(['mformat','-i',str(image)+'@@1048576','-F','-T',str(args.size_mib*2048-2048),'-v','RPI_NETBOOT','::'])
+    for item in sorted(boot.iterdir()):
+        command(['mcopy','-i',str(image)+'@@1048576','-s',item,'::/'])
+    verify_image(image,args.work_dir,manifest,wifi_files)
+    raw_sha=digest(image)
+    compressed=args.output_dir/(args.image_id+'.img.xz.partial')
+    with open(compressed,'xb') as stream:
+        command(['xz','-9e','-T1','--stdout',image],stdout=stream)
+    command(['xz','--test',compressed])
+    p=subprocess.Popen(['xz','-dc',str(compressed)],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+    h=hashlib.sha256();size=0
+    for data in iter(lambda:p.stdout.read(1024*1024),b''):
+        h.update(data);size+=len(data)
+    if p.wait()!=0 or h.hexdigest()!=raw_sha or size!=image.stat().st_size:
+        raise ValueError('compressed_stream_mismatch')
+    final=compressed.with_suffix('')
+    compressed.rename(final)
+    result={'status':'image_created','physical_acceptance':'not_run','image_id':args.image_id,
+            'image_file':final.name,'compressed_sha256':digest(final),'raw_sha256':raw_sha,
+            'raw_size':size,'compressed_size':final.stat().st_size,'compression':'xz -9e -T1',
+            'elapsed_seconds':int(time.monotonic()-started)}
+    (args.output_dir/'result.json').write_text(json.dumps(result,indent=2)+'\n')
+    (args.output_dir/'SHA256SUMS').write_text(''.join(f'{digest(p)}  {p.name}\n' for p in sorted(args.output_dir.iterdir()) if p.is_file() and p.name not in ['build.log','SHA256SUMS']))
+    print(json.dumps(result))
 
 
 def main():
@@ -357,17 +402,7 @@ def main():
     lock=open(args.work_dir.parent/'.sd-netboot-build.lock','a')
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     try:
-        kernel=args.tftp_dir/'kernel8.img'
-        modules=args.sysroot/'usr/lib/modules'/args.kernel_release
-        if not modules.is_dir() or not (modules/'modules.dep').is_file():
-            raise ValueError('exact_kernel_modules_missing')
-        manifest={'schema_version':1,'boot_protocol_version':1,'model':args.model,
-                  'image_id':args.image_id,'source_revision':args.source_revision,
-                  'wifi_handshake':args.wifi_handshake,
-                  'kernel_release':args.kernel_release,'kernel_sha256':digest(kernel),
-                  'modules_sha256':tree_digest(modules)}
-        initrd=build_initrd(args,args.work_dir,manifest)
-        manifest['initramfs_unpacked_bytes']=(args.work_dir/'initramfs.cpio').stat().st_size
+        manifest,initrd=build_kernel_payload(args,args.work_dir)
         boot=args.work_dir/'boot'
         boot.mkdir()
         for name in ('kernel8.img', *BOOT_FILES[args.model]):
@@ -388,32 +423,7 @@ def main():
         (args.output_dir/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
         marker={k:manifest[k] for k in ['boot_protocol_version','kernel_release','kernel_sha256','modules_sha256']}
         (args.output_dir/'rootfs-kernel-bundle.json').write_text(json.dumps(marker,indent=2)+'\n')
-        image=args.work_dir/(args.image_id+'.img')
-        mbr(image,args.size_mib,signature)
-        command(['mformat','-i',str(image)+'@@1048576','-F','-T',str(args.size_mib*2048-2048),'-v','RPI_NETBOOT','::'])
-        for item in sorted(boot.iterdir()):
-            command(['mcopy','-i',str(image)+'@@1048576','-s',item,'::/'])
-        verify_image(image,args.work_dir,manifest)
-        raw_sha=digest(image)
-        compressed=args.output_dir/(args.image_id+'.img.xz.partial')
-        with open(compressed,'xb') as stream:
-            command(['xz','-9e','-T1','--stdout',image],stdout=stream)
-        command(['xz','--test',compressed])
-        p=subprocess.Popen(['xz','-dc',str(compressed)],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
-        h=hashlib.sha256();size=0
-        for data in iter(lambda:p.stdout.read(1024*1024),b''):
-            h.update(data);size+=len(data)
-        if p.wait()!=0 or h.hexdigest()!=raw_sha or size!=image.stat().st_size:
-            raise ValueError('compressed_stream_mismatch')
-        final=compressed.with_suffix('')
-        compressed.rename(final)
-        result={'status':'image_created','physical_acceptance':'not_run','image_id':args.image_id,
-                'image_file':final.name,'compressed_sha256':digest(final),'raw_sha256':raw_sha,
-                'raw_size':size,'compressed_size':final.stat().st_size,'compression':'xz -9e -T1',
-                'elapsed_seconds':int(time.monotonic()-started)}
-        (args.output_dir/'result.json').write_text(json.dumps(result,indent=2)+'\n')
-        (args.output_dir/'SHA256SUMS').write_text(''.join(f'{digest(p)}  {p.name}\n' for p in sorted(args.output_dir.iterdir()) if p.is_file() and p.name not in ['build.log','SHA256SUMS']))
-        print(json.dumps(result))
+        write_release(args,boot,manifest,signature,started)
     except Exception as error:
         (args.output_dir/'result.json').write_text(json.dumps({'status':'fail','reason':type(error).__name__,'detail':str(error)[:200]})+'\n')
         raise

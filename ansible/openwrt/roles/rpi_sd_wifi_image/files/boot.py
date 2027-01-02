@@ -263,17 +263,53 @@ FACTORY_BOARDS = {
 }
 
 
+PI4_BOARDS = {b'raspberrypi,4-model-b': '4B'}
+EMPTY_WIFI = b'country=JP\nssid=\npassword=\n'
+
+
 def detect_board(model, compatible):
-    models = FACTORY_BOARDS[model]
+    models = PI4_BOARDS if model == 'pi4' else FACTORY_BOARDS[model]
     for value in compatible.split(b'\0'):
         if value in models:
             return models[value]
     raise BootError('boot_manifest_mismatch')
 
 
-def read_wifi_settings(path, model, diag):
+def select_boot_manifest(header, partuuid, model_args, compatible, kernel_release):
+    if not isinstance(header, dict) or header.get('partuuid') != partuuid:
+        raise BootError('boot_manifest_mismatch')
+    if header.get('model') != 'universal':
+        model = header.get('model')
+        if model_args or model not in ('pi3', 'pi4', 'pi5'):
+            raise BootError('boot_manifest_mismatch')
+        board = detect_board(model, compatible) if model in FACTORY_BOARDS else None
+        return header, board
+    if header.get('schema_version') != 2 or len(model_args) != 1 or model_args[0] not in ('pi3', 'pi4', 'pi5'):
+        raise BootError('boot_manifest_mismatch')
+    model = model_args[0]
+    board = detect_board(model, compatible)
+    profiles = header.get('models')
+    if not isinstance(profiles, dict) or not isinstance(profiles.get(model), dict) or not header.get('image_id'):
+        raise BootError('boot_manifest_mismatch')
+    profile = profiles[model]
+    if not all(re.fullmatch('[0-9a-f]{64}', str(profile.get(key, ''))) for key in ('kernel_sha256', 'modules_sha256')):
+        raise BootError('boot_manifest_mismatch')
+    if profile.get('kernel_release') != kernel_release or profile.get('boot_protocol_version') != 1:
+        raise BootError('boot_manifest_mismatch')
+    return dict(profile, model=model, partuuid=partuuid, image_id=header['image_id'], universal=True), board
+
+
+def wifi_profile_path(boot, board, universal):
+    if universal and board in ('3B+', '4B', '5B'):
+        optional = boot/'wifi-5g.conf'
+        if optional.exists() and read_limited(optional, 4097).removeprefix(b'\xef\xbb\xbf').replace(b'\r\n', b'\n').strip() not in (b'', EMPTY_WIFI.strip()):
+            return optional
+    return boot/'wifi.conf'
+
+
+def read_wifi_settings(path, model, diag, universal=False):
     raw = read_limited(path, 4097)
-    if model in FACTORY_BOARDS and raw == b'country=JP\nssid=\npassword=\n':
+    if (universal or model in FACTORY_BOARDS) and raw == EMPTY_WIFI:
         # A factory card identifies an unregistered board without joining any network.
         run(['modprobe', 'brcmfmac'])
         identify_radio(diag)
@@ -299,17 +335,19 @@ def prepare():
     boot.mkdir()
     pin_mount(boot,str(device),'vfat','rw,nosuid,nodev,noexec,umask=0077')
     run(['mount','-t','vfat','-o','rw,nosuid,nodev,noexec,umask=0077',str(device),str(boot)])
-    manifest = json.loads(read_limited(boot/'boot-manifest.json',1024*1024))
-    if manifest.get('partuuid') != parts[0] or manifest.get('model') not in ('pi3', 'pi4', 'pi5'):
-        raise BootError('boot_manifest_mismatch')
+    header = json.loads(read_limited(boot/'boot-manifest.json',1024*1024))
+    model_args = [arg.split('=', 1)[1] for arg in tokens if arg.startswith('sd_netboot.model=')]
+    compatible = Path('/proc/device-tree/compatible').read_bytes() if header.get('model') != 'pi4' else b''
+    manifest, board = select_boot_manifest(header, parts[0], model_args, compatible, os.uname().release)
+    universal = manifest.get('universal', False)
     atomic_write(STATE/'manifest.json', json.dumps(manifest))
-    diag = Diagnostics(boot/'diagnostics',manifest['image_id'])
-    if manifest['model'] in FACTORY_BOARDS:
-        diag.context['board'] = detect_board(manifest['model'], Path('/proc/device-tree/compatible').read_bytes())
+    diag = Diagnostics(boot/'diagnostics', manifest['image_id'])
+    if board:
+        diag.context['board'] = board
     diag.event('sd_detected')
     try:
         with diag.trace.step('wifi_config'):
-            config = read_wifi_settings(boot/'wifi.conf', manifest['model'], diag)
+            config = read_wifi_settings(wifi_profile_path(boot, board, universal), manifest['model'], diag, universal)
             atomic_write(STATE/'wpa.conf',supplicant_config(config))
         with diag.trace.step('wifi_driver'):
             run(['modprobe','brcmfmac'])
@@ -322,10 +360,11 @@ def prepare():
         record_radio_state(diag.trace, interface, 'device_ready')
         with diag.trace.step('ram_runtime'):
             copy_runtime()
+        dhcp_name = mac.replace(':', '') if universal else hashlib.sha256(manifest['image_id'].encode()).hexdigest()[:12]
         network=(f'[Match]\nMACAddress={mac}\n\n[Link]\nRequiredForOnline=yes\n'
                  '[Network]\nDHCP=ipv4\nIPv6AcceptRA=no\nKeepConfiguration=yes\nIgnoreCarrierLoss=yes\n'
                  '[DHCPv4]\nClientIdentifier=mac\nRequestOptions=17 224\nSendRelease=no\n'
-                 'SendHostname=yes\nHostname=sd-netboot-'+hashlib.sha256(manifest['image_id'].encode()).hexdigest()[:12]+'\n')
+                 'SendHostname=yes\nHostname=sd-netboot-'+dhcp_name+'\n')
         atomic_write('/run/systemd/network/00-sd-netboot.network',network,0o644)
         atomic_write(STATE/'wpa-start','#!/bin/sh\nexec /usr/bin/wpa_supplicant -D nl80211 -i '+interface+' -c /run/sd-netboot-state/wpa.conf\n',0o700)
         # The same diagnostics object/sequence is reloaded by root().
@@ -397,7 +436,7 @@ def root():
             atomic_write(STATE/'selection.json',json.dumps(selection))
         diag.event('root_selected')
         with diag.trace.step('nfs_mount'):
-            if manifest['model'] in ('pi3', 'pi5'):
+            if manifest.get('universal') or manifest['model'] in ('pi3', 'pi5'):
                 run(['modprobe', 'nfs'])
                 mac = (STATE/'mac').read_text().strip()
                 Path('/sys/module/nfs/parameters/nfs4_unique_id').write_text(manifest['model'] + '-' + mac.replace(':', ''))

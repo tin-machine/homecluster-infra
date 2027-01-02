@@ -8,6 +8,7 @@ rpi_sd_wifi_image_id: ""
 rpi_sd_wifi_kernel_release: ""
 rpi_sd_wifi_source_revision: ""
 rpi_sd_wifi_model: pi4
+rpi_sd_wifi_model_inputs: {}
 rpi_sd_wifi_size_mib: 512
 rpi_sd_wifi_handshake: auto
 rpi_sd_wifi_build_timeout: 7200
