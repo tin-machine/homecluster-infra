@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="net", TEST=="phy80211", RUN+="/usr/libexec/homecluster-rpi-wifi-power $name"

@@ -3,6 +3,14 @@
 # Real host selection, node IPs, tokens, Wi-Fi secrets, and storage device IDs
 # are supplied by the external inventory.
 
+- name: Raspberry Pi Wi-Fi power policy
+  hosts: "role_base:k3s_stg_wifi_agents"
+  gather_facts: false
+  become: true
+  tags: [base, rpi_wifi_power]
+  roles:
+    - common/rpi_wifi_power
+
 - name: base
   gather_facts: true
   hosts: "env_stg:&role_base"

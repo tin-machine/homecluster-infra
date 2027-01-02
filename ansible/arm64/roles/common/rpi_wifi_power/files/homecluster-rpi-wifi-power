@@ -1,0 +1,13 @@
+#!/bin/sh
+# udev supplies the final interface name. At boot, include interfaces
+# inherited from the initramfs even when no new add event is delivered.
+set -eu
+if [ "$#" -eq 1 ]; then
+    exec iw dev "$1" set power_save off
+fi
+status=0
+for device in /sys/class/net/*; do
+    [ -e "$device/phy80211" ] || continue
+    iw dev "${device##*/}" set power_save off || status=1
+done
+exit "$status"

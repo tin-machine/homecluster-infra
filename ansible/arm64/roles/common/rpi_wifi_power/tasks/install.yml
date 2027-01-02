@@ -1,0 +1,39 @@
+---
+- name: Create wireless policy directories
+  ansible.builtin.file:
+    path: "{{ rpi_wifi_policy_root | default('') }}/{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - etc/NetworkManager/conf.d
+    - usr/libexec
+    - usr/lib/systemd/system/multi-user.target.wants
+
+- name: Install the Wi-Fi interface policy
+  ansible.builtin.copy:
+    src: "{{ item | basename }}"
+    dest: "{{ rpi_wifi_policy_root | default('') }}/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - usr/lib/udev/rules.d/90-homecluster-rpi-wifi-power.rules
+    - usr/lib/systemd/system/homecluster-rpi-wifi-power.service
+    - etc/NetworkManager/conf.d/90-homecluster-rpi-wifi-power.conf
+  register: rpi_wifi_policy_files
+
+- name: Install the short iw helper for boot and udev
+  ansible.builtin.copy:
+    src: homecluster-rpi-wifi-power
+    dest: "{{ rpi_wifi_policy_root | default('') }}/usr/libexec/homecluster-rpi-wifi-power"
+    owner: root
+    group: root
+    mode: '0755'
+  register: rpi_wifi_policy_helper
+
+- name: Apply the policy to interfaces inherited from the initramfs
+  ansible.builtin.file:
+    src: ../homecluster-rpi-wifi-power.service
+    dest: "{{ rpi_wifi_policy_root | default('') }}/usr/lib/systemd/system/multi-user.target.wants/homecluster-rpi-wifi-power.service"
+    state: link
+  register: rpi_wifi_policy_enabled
